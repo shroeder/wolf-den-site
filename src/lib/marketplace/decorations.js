@@ -198,6 +198,11 @@ export const DECORATIONS = [
     deco("deco_glint_gilded_acorn", "Gilded Acorn", "🌰", "epic", "glint", null, { stat: "fertPower", value: 5 }, "a polished golden acorn on a tiny pedestal, gleaming like treasure"),
     deco("deco_glint_starforge", "Starforge Relic", "⭐", "epic", "glint", null, { stat: "growSpeed", value: 6 }, "a small floating anvil-shaped relic forged from a star, ringed with orbiting sparks of light"),
     deco("deco_glint_aurora_orb", "Aurora Orb", "🔮", "epic", "glint", null, { stat: "harvestLuck", value: 5 }, "a crystal orb swirling with shifting aurora-borealis light, greens and purples"),
+    // Three more (2026-12-01), so a member who has all eight has something to look up for again. Same band,
+    // same rules as above: epic, 4-6, never better than something you can buy.
+    deco("deco_glint_prism_fountain", "Prism Fountain", "⛲", "epic", "glint", null, { stat: "goldHarvest", value: 5 }, "a small round stone fountain whose single jet of water splits sunlight into a rainbow, three tiers at most"),
+    deco("deco_glint_firefly_jar", "Jar of Fireflies", "✨", "epic", "glint", null, { stat: "petXp", value: 5 }, "a glass mason jar with a cork lid holding five glowing golden fireflies"),
+    deco("deco_glint_sundial", "Gilded Sundial", "☀️", "epic", "glint", null, { stat: "growSpeed", value: 5 }, "a short stone pedestal topped with a gleaming golden sundial, its pointer casting a crisp shadow"),
     // ── HALLOWEEN · won only while the flag is up ────────────────────────────────────────────────────────
     // Luke: "unlockable seasonal farm decorations, only unlockable during the halloween phase. Maybe from the
     // wheel. And other places like chests or wherever else we give out decorations."
