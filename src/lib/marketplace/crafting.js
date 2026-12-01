@@ -543,9 +543,15 @@ export async function rerollStat(buyerId, itemId, stat) {
     ).catch(() => null);
     if (!paid) return { ok: false, error: "not_enough_parts", cost };
 
-    // Somewhere it is not already — neither in the item's own stats nor anywhere else in the forged spread,
-    // so a swap always produces a line the piece did not have.
-    const taken = new Set([...Object.keys(item.stats || {}), ...Object.keys(before)]);
+    // Somewhere the forge has not already put points — but a stat the item was BORN with is fair game, and the
+    // points stack onto it.
+    //
+    // GrayKitsune swapped a forged +15 Vitality off a Timeless Amulet and could never get it back: this used to
+    // exclude the item's own stats too, and that amulet is born with Vitality, so the one stat they wanted was
+    // the one stat no swap could ever land on. A forged bonus on a built-in stat is exactly what they had before
+    // the swap, so landing there is a return, not a new power. It also never adds a line, so the affix ceiling
+    // is safe.
+    const taken = new Set(Object.keys(before));
     const options = addablePoolFor().filter((k) => !taken.has(k));
     const next = { ...before };
     delete next[key];
