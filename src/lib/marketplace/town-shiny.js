@@ -6,7 +6,8 @@ import { HALLOWEEN_PUBLIC } from "@/lib/marketplace/halloween.js";
 import { grantDecoration } from "@/lib/marketplace/farm-decorations.js";
 import { trackActivity } from "@/lib/marketplace/activity.js";
 import { awardXp } from "@/lib/marketplace/xp.js";
-import { addChests } from "@/lib/marketplace/chests.js";
+import { addChests, CHEST_TIERS } from "@/lib/marketplace/chests.js";
+import { getChestArt } from "@/lib/marketplace/chest-art.js";
 import { checkGlimmerBadges } from "@/lib/marketplace/town-badges.js";
 
 // ── THE HIDDEN SHINY GLINT ───────────────────────────────────────────────────────────────────────────────────
@@ -35,6 +36,15 @@ const SHINY_SPOTS = [
 const SHINY_GOLD = 750;
 const SHINY_XP = 500;
 const SHINY_CHEST = "gold";
+
+// ── A DECORATION, OR THE CONSOLATION HAUL ────────────────────────────────────────────────────────────────────
+// Luke: "you farm the glimmer, right? And you're hoping to get some of these rare items, but sometimes you just
+// get like a couple mythic chests and some gold instead." So a claim is a roll: most of the time a decoration
+// you do NOT own yet (guaranteed new — never a duplicate), otherwise a haul that is good in its own right.
+// Owning every decoration that has art means always the haul.
+const SHINY_DECO_CHANCE = 0.6;
+const SHINY_HAUL_CHESTS = { mythic: 2 };
+const SHINY_HAUL_GOLD = 1500;
 
 // ── TUNED TO THE CRON THAT ACTUALLY RUNS ─────────────────────────────────────────────────────────────────────
 // In thirteen days this spawned nine times and was claimed ONCE — by the account that shipped it, forty-three
@@ -117,20 +127,38 @@ export async function claimShiny(buyerId, shinyId) {
     //
     // So it prefers what you do not own, exactly as a chest does, and falls back to the full pool only when
     // you hold all eight — at which point a duplicate is the honest answer.
-    const ownedRows = await db.query(
-        `SELECT deco_id FROM mkt_deco_owned WHERE buyer_id = $1 AND deco_id = ANY($2::text[]) AND qty > 0`,
-        [buyerId, GLINT_POOL],
-    ).catch(() => []);
+    // Only decorations that already have a sprite can be handed out — a new one goes live when its art lands,
+    // never as a bare emoji on the prize card.
+    const [ownedRows, artRows] = await Promise.all([
+        db.query(
+            `SELECT deco_id FROM mkt_deco_owned WHERE buyer_id = $1 AND deco_id = ANY($2::text[]) AND qty > 0`,
+            [buyerId, GLINT_POOL],
+        ).catch(() => []),
+        db.query(`SELECT deco_id FROM mkt_deco_sprite WHERE deco_id = ANY($1::text[])`, [GLINT_POOL]).catch(() => []),
+    ]);
     const held = new Set((ownedRows || []).map((r) => r.deco_id));
-    const fresh = GLINT_POOL.filter((id) => !held.has(id));
-    const pool = fresh.length ? fresh : GLINT_DECOS;
-    const reward = pool[Math.floor(Math.random() * pool.length)];
+    const drawn = new Set((artRows || []).map((r) => r.deco_id));
+    const fresh = GLINT_POOL.filter((id) => drawn.has(id) && !held.has(id));
+    const reward = fresh.length && Math.random() < SHINY_DECO_CHANCE
+        ? fresh[Math.floor(Math.random() * fresh.length)]
+        : null; // null = the haul
     const claimed = await db.queryOne(
         `UPDATE mkt_town_shiny SET claimed_by = $1, claimed_at = NOW(), reward_deco = $2
-          WHERE id = $3 AND claimed_by IS NULL AND expires_at > NOW() RETURNING reward_deco`,
+          WHERE id = $3 AND claimed_by IS NULL AND expires_at > NOW() RETURNING id`,
         [buyerId, reward, shinyId]
     ).catch(() => null);
     if (!claimed) return { ok: false, error: "gone" }; // someone else got it (or it faded)
+    if (!reward) {
+        const gold = SHINY_HAUL_GOLD;
+        await awardXp(buyerId, "shiny_claim", { points: SHINY_XP, gold }).catch(() => {});
+        await addChests(buyerId, SHINY_HAUL_CHESTS, { source: "shiny_glint" }).catch(() => {});
+        await trackActivity(buyerId, "shiny_claim", { decoId: null, gold, xp: SHINY_XP, chests: SHINY_HAUL_CHESTS }).catch(() => {});
+        await checkGlimmerBadges(buyerId).catch(() => {});
+        const art = await getChestArt().catch(() => ({}));
+        const [[tier, count]] = Object.entries(SHINY_HAUL_CHESTS);
+        return { ok: true, deco: null, haul: { tier, count, label: CHEST_TIERS[tier]?.label || "Chest", sprite: art?.[tier] || null },
+            gold, xp: SHINY_XP, chest: null };
+    }
     await grantDecoration(buyerId, reward, 1, "glint").catch(() => {});
     // Spotting it is the rarest thing a member can do in a day, so it pays like it: gold, XP and a Gold Chest on
     // top of the source-exclusive decoration. awardXp handles the gold so the coin ledger stays consistent.

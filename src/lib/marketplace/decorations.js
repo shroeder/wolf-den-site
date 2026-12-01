@@ -203,6 +203,24 @@ export const DECORATIONS = [
     deco("deco_glint_prism_fountain", "Prism Fountain", "⛲", "epic", "glint", null, { stat: "goldHarvest", value: 5 }, "a small round stone fountain whose single jet of water splits sunlight into a rainbow, three tiers at most"),
     deco("deco_glint_firefly_jar", "Jar of Fireflies", "✨", "epic", "glint", null, { stat: "petXp", value: 5 }, "a glass mason jar with a cork lid holding five glowing golden fireflies"),
     deco("deco_glint_sundial", "Gilded Sundial", "☀️", "epic", "glint", null, { stat: "growSpeed", value: 5 }, "a short stone pedestal topped with a gleaming golden sundial, its pointer casting a crisp shadow"),
+    // And fifteen more (2026-12-01). Six members had the first eight inside a month, so the set needed to be
+    // something you chase for a season, not a week. A claim only hands one out once its sprite exists — see
+    // claimShiny — so these go live one by one as their art lands.
+    deco("deco_glint_moonwell", "Moonwell", "🌕", "epic", "glint", null, { stat: "petXp", value: 5 }, "a small round stone well brimming with glowing silver water that mirrors a full moon"),
+    deco("deco_glint_crystal_cactus", "Crystal Cactus", "🌵", "epic", "glint", null, { stat: "harvestLuck", value: 5 }, "a little clay pot holding a cactus made of clear green crystal, with three arms at most"),
+    deco("deco_glint_hourglass", "Golden Hourglass", "⏳", "epic", "glint", null, { stat: "growSpeed", value: 5 }, "a tall golden hourglass on a wooden base, glittering sand trickling through the middle"),
+    deco("deco_glint_opal_spire", "Opal Spire", "🪨", "epic", "glint", null, { stat: "goldHarvest", value: 5 }, "a stack of three polished opal stones balanced on each other, shimmering with rainbow colour"),
+    deco("deco_glint_star_compass", "Star Compass", "🧭", "epic", "glint", null, { stat: "seedLuck", value: 4 }, "a brass compass on a short wooden post, its needle a tiny glowing star"),
+    deco("deco_glint_sunstone_brazier", "Sunstone Brazier", "🔥", "epic", "glint", null, { stat: "fertPower", value: 5 }, "a small bronze brazier on three legs cradling a glowing orange sunstone instead of fire"),
+    deco("deco_glint_golden_bell", "Golden Bell", "🔔", "epic", "glint", null, { stat: "harvestLuck", value: 6 }, "a single polished golden bell hanging from a curved wooden post"),
+    deco("deco_glint_ember_egg", "Ember Egg", "🥚", "epic", "glint", null, { stat: "petXp", value: 6 }, "a large speckled egg glowing warm orange from within, resting in a twig nest"),
+    deco("deco_glint_crystal_birdbath", "Crystal Birdbath", "🕊️", "epic", "glint", null, { stat: "growSpeed", value: 4 }, "a birdbath carved from pale blue crystal on a slender stem, its water sparkling"),
+    deco("deco_glint_pot_of_gold", "Pot of Gold", "🪙", "epic", "glint", null, { stat: "goldHarvest", value: 6 }, "a small black iron pot heaped with shining gold coins, a few spilling onto the grass"),
+    deco("deco_glint_star_weathervane", "Star Weathervane", "🌠", "epic", "glint", null, { stat: "seedLuck", value: 6 }, "an iron weathervane on a post topped with a spinning golden shooting star"),
+    deco("deco_glint_silver_harp", "Silver Harp", "🎶", "epic", "glint", null, { stat: "petXp", value: 4 }, "a small standing silver harp with glowing strings, on a little stone plinth"),
+    deco("deco_glint_pearl_clam", "Pearl Clam", "🦪", "epic", "glint", null, { stat: "fertPower", value: 4 }, "a giant open clam shell holding one big glowing pearl"),
+    deco("deco_glint_sky_balloon", "Sky Balloon", "🎈", "epic", "glint", null, { stat: "growSpeed", value: 6 }, "a tiny striped hot-air balloon with a wicker basket, tethered to a stake in the ground"),
+    deco("deco_glint_star_easel", "Star Chart Easel", "🗺️", "epic", "glint", null, { stat: "seedLuck", value: 5 }, "a wooden easel holding a dark blue star chart with glowing gold constellations"),
     // ── HALLOWEEN · won only while the flag is up ────────────────────────────────────────────────────────
     // Luke: "unlockable seasonal farm decorations, only unlockable during the halloween phase. Maybe from the
     // wheel. And other places like chests or wherever else we give out decorations."

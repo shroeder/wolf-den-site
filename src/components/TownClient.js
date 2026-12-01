@@ -2385,7 +2385,8 @@ export default function TownClient({ initial, frozen = false, halloween = false,
         shinyBusyRef.current = true;
         const r = await fetch("/api/marketplace/town", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim_shiny", shinyId: state.shiny.id }) }).then((x) => x.json()).catch(() => null);
         shinyBusyRef.current = false;
-        if (r?.ok) { setShinyReward({ deco: r.deco }); try { window.dispatchEvent(new Event("wolfden-hud-refresh")); } catch { /* ok */ } }
+        // The WHOLE result — this kept only `deco`, so the gold/XP/chest chips on the card never rendered.
+        if (r?.ok) { setShinyReward({ deco: r.deco, haul: r.haul, gold: r.gold, xp: r.xp, chest: r.chest }); try { window.dispatchEvent(new Event("wolfden-hud-refresh")); } catch { /* ok */ } }
         else setShinyReward("gone");
         load();
     }, [state?.shiny, load]);
@@ -4213,16 +4214,25 @@ export default function TownClient({ initial, frozen = false, halloween = false,
                                     objects. The emoji survives only as the fallback for a decoration whose
                                     art has not been generated yet. See no-emoji-in-ui. */}
                                 <div style={{ fontSize: "2.8rem", position: "relative", zIndex: 2 }}>
-                                    {shinyReward.deco?.sprite
+                                    {(shinyReward.deco?.sprite || shinyReward.haul?.sprite)
                                         // eslint-disable-next-line @next/next/no-img-element
-                                        ? <img src={shinyReward.deco.sprite} alt="" draggable={false}
+                                        ? <img src={shinyReward.deco?.sprite || shinyReward.haul.sprite} alt="" draggable={false}
                                             style={{ width: 96, height: 96, objectFit: "contain", display: "block", margin: "0 auto",
                                                 filter: "drop-shadow(0 3px 6px rgba(0,0,0,0.6))" }} />
                                         : (shinyReward.deco?.emoji || "✨")}
                                 </div>
                                 <div className="tw-duel-verdict win" style={{ fontSize: "1.25rem", position: "relative", zIndex: 2 }}>✨ You caught the glimmer!</div>
-                                <div style={{ fontWeight: 900, fontSize: "1.05rem", margin: "2px 0", position: "relative", zIndex: 2 }}>{shinyReward.deco?.name || "A rare decoration"}</div>
-                                <div className="muted" style={{ margin: "2px 0 8px", fontSize: "0.82rem", position: "relative", zIndex: 2 }}>A {shinyReward.deco?.rarity || "rare"} decoration only ever found this way — it&apos;s in your Farm decorations.</div>
+                                {shinyReward.haul ? (
+                                    <>
+                                        <div style={{ fontWeight: 900, fontSize: "1.05rem", margin: "2px 0", position: "relative", zIndex: 2 }}>{shinyReward.haul.count} {shinyReward.haul.label}s</div>
+                                        <div className="muted" style={{ margin: "2px 0 8px", fontSize: "0.82rem", position: "relative", zIndex: 2 }}>No decoration this time, but a good haul. They&apos;re waiting in your chests.</div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div style={{ fontWeight: 900, fontSize: "1.05rem", margin: "2px 0", position: "relative", zIndex: 2 }}>{shinyReward.deco?.name || "A rare decoration"}</div>
+                                        <div className="muted" style={{ margin: "2px 0 8px", fontSize: "0.82rem", position: "relative", zIndex: 2 }}>A new {shinyReward.deco?.rarity || "rare"} decoration only ever found this way — it&apos;s in your Farm decorations.</div>
+                                    </>
+                                )}
                                 {/* The glimmer pays real spoils too — show them, or the prize reads as thin for
                                     anyone who doesn't care about farm decorations. */}
                                 <div style={{ display: "flex", gap: 6, justifyContent: "center", flexWrap: "wrap", margin: "0 0 10px", position: "relative", zIndex: 2 }}>
