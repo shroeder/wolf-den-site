@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "glimmer-twenty-six",
+        date: "2026-12-01",
+        tag: "new",
+        title: "The glimmer has eighteen new finds",
+        blurb: "The glimmer, the faint sparkle that turns up somewhere on the town's rooftops a couple of times a day, has a much bigger collection behind it. Eighteen new decorations have been added, so there are twenty-six to find, from a Pot of Gold to a Moonwell to a tiny tethered Sky Balloon. When the glimmer gives you a decoration now, it is always one you don't own yet, so there are no more duplicates. Not every catch is a decoration, though. Sometimes the glimmer pays out a haul instead: two Mythic Chests and 1,500 gold. If you finished the first eight, you have a lot of hunting ahead of you. Collect all twenty-six and the Constellation badge is yours.",
+        href: "/marketplace/town",
+    },
+    {
         key: "virtual-packs-and-the-card-vault",
         date: "2026-10-27",
         tag: "new",
