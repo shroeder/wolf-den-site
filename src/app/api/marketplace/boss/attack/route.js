@@ -21,7 +21,8 @@ export async function POST(request) {
             // `all` spends every ready strike in one tap. The single-swing path stays for anything that
             // still wants one hit at a time.
             const body = await request.json().catch(() => ({}));
-            const result = body?.all ? await unleashBoss(buyer.id) : await attackBoss(buyer.id);
+            const target = String(body?.target || "");
+            const result = body?.all ? await unleashBoss(buyer.id, 500, { target }) : await attackBoss(buyer.id, { target });
             if (result.error === "unauthorized") return noStore(result, { status: 401 });
             if (result.ok) {
                 after(async () => {

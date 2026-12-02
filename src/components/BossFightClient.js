@@ -10,6 +10,7 @@ import { useVisiblePoll } from "@/lib/use-visible-poll.js";
 import BadgeArt from "@/components/BadgeArt";
 import BossBattleScene, { AURA_COL, BORDER_COL } from "@/components/BossBattleScene";
 import BossFinalBlow from "@/components/BossFinalBlow";
+import { BossRelics, BossWeakPoints } from "@/components/BossDepth";
 import ItemArt from "@/components/ItemArt";
 import useScrollLock from "@/lib/useScrollLock";
 import { backgroundClass } from "@/lib/marketplace/backgrounds.js";
@@ -34,6 +35,13 @@ export default function BossFightClient({ halloween = false }) {
     const [boardOpen, setBoardOpen] = useState(false);
     const [whack, setWhack] = useState(null); // your own "big hit" cinematic on each daily strike (reuses BossFinalBlow)
     const [xpFlash, setXpFlash] = useState(false);
+    // Where your strikes land (boss-parts.js). Null until you pick: then it is your best part by the numbers.
+    const [aim, setAim] = useState(null);
+    const aimAt = (d) => {
+        if (aim) return aim;
+        const t = d?.you?.targets || [];
+        return t.length ? t.reduce((b, x) => (x.pct > b.pct ? x : b), t[0]).key : "legs";
+    };
     const [liveHp, setLiveHp] = useState(null);
     const [cheerToast, setCheerToast] = useState(null);
     const [rewardIdx, setRewardIdx] = useState(0); // which reward item is showing in the rotating drop card
@@ -139,7 +147,7 @@ export default function BossFightClient({ halloween = false }) {
             // ALL of them. One tap spends every strike you have ready — the server genuinely swings that many
             // times (fresh crit rolls, per-index signatures, first-hit pet bursts) rather than multiplying one.
             const r = await fetch("/api/marketplace/boss/attack", {
-                method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true }),
+                method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: true, target: aimAt(data) }),
             }).catch(() => null);
             const res = r ? await r.json().catch(() => null) : null;
             if (!res || res.error) {
@@ -161,6 +169,7 @@ export default function BossFightClient({ halloween = false }) {
                 // nothing at all from a damage potion, and until now the only evidence of that was a number
                 // that failed to move. See the note at `capped` in boss.js.
                 capped: res.capped || 0,
+                broke: res.broke || null, phased: res.phased || null,
                 strikes: swings.length, crits: res.crits || swings.filter((h) => h.crit).length,
                 key: floatId.current++,
             });
@@ -237,7 +246,7 @@ export default function BossFightClient({ halloween = false }) {
 
     return (
         <div className="boss2">
-            <div className="boss2-title">⚔️ This week&apos;s boss — the whole pack vs. {boss.name}</div>
+            <div className="boss2-title">⚔️ This week&apos;s boss — the whole pack vs. {boss.name}{boss.phaseName ? ` · ${boss.phaseName}` : ""}</div>
 
             {boss.weakness ? (
                 <div
@@ -297,6 +306,12 @@ export default function BossFightClient({ halloween = false }) {
                         {/* The ceiling, said out loud. Six systems multiply into a boss strike and the product
                             is capped; past that point a damage potion buys nothing, and a potion that changes
                             no number reads as a broken potion rather than as a rule. */}
+                        {burst.broke ? (
+                            <div className="boss-burst-cap" style={{ color: "#8fe39a" }}>YOU BROKE ITS {String(burst.broke.name).toUpperCase()} · {burst.broke.effect}</div>
+                        ) : null}
+                        {burst.phased ? (
+                            <div className="boss-burst-cap" style={{ color: "#ffb347" }}>IT CHANGED FORM · NOW WEAK TO {String(burst.phased.weakness).toUpperCase()}</div>
+                        ) : null}
                         {burst.capped ? (
                             <div className="boss-burst-cap">AT THE CEILING · ×{burst.capped} of it went nowhere</div>
                         ) : null}
@@ -341,11 +356,17 @@ export default function BossFightClient({ halloween = false }) {
                             <Link href="/marketplace/login?returnTo=/marketplace/boss" style={{ fontSize: "0.85rem", textDecoration: "underline", opacity: 0.85 }}>Already have an account? Sign in</Link>
                         </div>
                     ) : you.attacksLeft > 0 ? (
+                        <>
+                        <BossWeakPoints parts={boss.parts} targets={you.targets} value={aimAt(data)} onChange={setAim} disabled={busy} />
                         <button type="button" className="btn-gold boss2-attack" onClick={attack} disabled={busy}>
                             {busy ? "Unleashing…" : you.attacksLeft > 1 ? `⚔️ Unleash all ${you.attacksLeft} strikes` : "⚔️ Unleash your daily strike"}
                         </button>
+                        </>
                     ) : (
+                        <>
+                        <BossWeakPoints parts={boss.parts} targets={you.targets} value={aimAt(data)} onChange={setAim} disabled />
                         <div className="boss2-spent">🕒 Strike used — your avatar keeps auto-attacking. Come back tomorrow for another.</div>
+                        </>
                     )}
                     {you ? (
                         <>
@@ -449,6 +470,11 @@ export default function BossFightClient({ halloween = false }) {
                 </div>
             </div>
             {boss.rewards ? <div className="boss2-rewards">🎁 {boss.rewards}</div> : null}
+
+            {you ? (
+                <BossRelics relics={you.relics} relicPct={you.relicPct} weakness={boss.weakness}
+                    onForged={(r) => setData((d) => ({ ...d, you: { ...d.you, relics: r } }))} />
+            ) : null}
 
             {roster.length ? (
                 <div className="boss2-board">

@@ -35,6 +35,8 @@ import { sendWebPush } from "@/lib/push/web-push.js";
 import { getPetCombatBonus, getPackPetBonuses, manualStatMultiplier, procMultiplier } from "@/lib/marketplace/pet-combat.js";
 import { trackActivity } from "@/lib/marketplace/activity.js";
 import { logCoin } from "@/lib/marketplace/coins.js";
+import { BOSS_PARTS, DEFAULT_PART, PART_KEYS, PHASE_NAMES, expectedTargetMult, isPart, targetMult } from "@/lib/marketplace/boss-parts.js";
+import { addShards, advancePhase, awardKillShards, bossParts, breakEffects, breakEffectsFor, recordPartDamage, relicBonusPct, relicState } from "@/lib/marketplace/boss-depth.js";
 
 // The shared, persistent weekly boss. HP lives in the DB and is shared across everyone.
 // Combat: ONE big manual "ability" swing per member per day (level-scaled, splashy) + passive AUTO-attacks
@@ -73,8 +75,8 @@ export function ticketsFor(dmg, boss) {
 // set capstone + consumable strike-boosts. BOTH the enforcer (attackBoss) and the status display compute the
 // cap through here so the shown "attacks left" can never drift from what's actually allowed (they used to
 // diverge — the display omitted the capstone + pet bonuses, showing 0 left when a swing was still available).
-function dailyStrikeCap({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0 }) {
-    return DAILY_ATTACKS + (extraStrike || 0) + signatureStrikeBonus(equippedIds) + setCapstoneStrikeBonus(equippedIds) + (bonusStrikes || 0);
+function dailyStrikeCap({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0, breakStrikes = 0 }) {
+    return DAILY_ATTACKS + (extraStrike || 0) + signatureStrikeBonus(equippedIds) + setCapstoneStrikeBonus(equippedIds) + (bonusStrikes || 0) + (breakStrikes || 0);
 }
 
 // The same sum, ITEMISED, so a member can see where their strikes come from. Gear that grants a strike does it
@@ -82,7 +84,7 @@ function dailyStrikeCap({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0 })
 // or a potion — and only the stat one is printed on the item card. Thunderstride Boots, for instance, list
 // "+12 Might, +18 Ferocity" and grant their extra strike through the Thunderstep signature, so a member wearing
 // them had no way to confirm the boots were doing anything and reasonably concluded they were broken.
-function strikeSources({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0 }) {
+function strikeSources({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0, breakStrikes = 0 }) {
     const sig = signatureStrikeBonus(equippedIds);
     const capstone = setCapstoneStrikeBonus(equippedIds);
     return [
@@ -91,6 +93,8 @@ function strikeSources({ extraStrike = 0, equippedIds = {}, bonusStrikes = 0 }) 
         { label: "Gear signatures", n: sig },
         { label: "Set capstones", n: capstone },
         { label: "Potions", n: bonusStrikes || 0 },
+        // Broken legs (boss-parts.js) — a strike for everybody until the kill.
+        { label: "Broken legs", n: breakStrikes || 0 },
     ].filter((s) => s.n > 0);
 }
 
@@ -686,6 +690,10 @@ export async function getBossState(buyerId = null) {
         }
     }
 
+    // Weak points (boss-parts.js): read once, used by the cap, the cards and the bars.
+    const parts = await bossParts(boss).catch(() => null);
+    const breakFx = breakEffects(parts);
+
     let you = null;
     if (buyerId) {
         const used = await manualAttacksToday(buyerId, boss.id);
@@ -696,7 +704,7 @@ export async function getBossState(buyerId = null) {
             activeBoosts(buyerId).catch(() => []),
             getPetCombatBonus(buyerId).catch(() => ({ stats: {} })),
         ]);
-        const capArgs = { extraStrike: (myStats.extra_strike || 0) + (myPet?.stats?.extra_strike || 0) + petExtraStrikeToday(buyerId, myPet?.proc?.extraStrikeChance || 0), equippedIds: myIds, bonusStrikes };
+        const capArgs = { extraStrike: (myStats.extra_strike || 0) + (myPet?.stats?.extra_strike || 0) + petExtraStrikeToday(buyerId, myPet?.proc?.extraStrikeChance || 0), equippedIds: myIds, bonusStrikes, breakStrikes: breakFx.strikes };
         const dailyCap = dailyStrikeCap(capArgs);
         const mine = roster.find((r) => r.you);
         const dmg = mine?.dmg || 0;
@@ -704,6 +712,14 @@ export async function getBossState(buyerId = null) {
         // How much of this week's element the viewer is packing (drives the "your N 🔥 pieces: +X%" tip).
         const myElemOver = await getElementOverrides(buyerId).catch(() => ({}));
         const em = elementMult(myIds, boss.weakness, myElemOver);
+        // ── YOUR NUMBER AT EACH PART ─────────────────────────────────────────────────────────────────
+        // The same crit chance manualHit rolls (gear, pet, badges, a broken head) and the same element bonus
+        // the strike applies, run through the target multiplier — so the cards say which part pays YOU.
+        const myBadge = await getBadgePassives(buyerId).catch(() => ({}));
+        const critPts = (myStats.crit_chance || 0) + (myPet?.stats?.crit_chance || 0) + (myBadge.crit_chance || 0) + breakFx.critChance;
+        const critProb = Math.min(0.9, 0.25 + critPts / 100);
+        const targets = PART_KEYS.map((k) => ({ key: k, pct: Math.round((expectedTargetMult(k, { critProb, elemBonus: em.bonusPct / 100 }) - 1) * 100) }));
+        const relicPctNow = await relicBonusPct(buyerId, boss.weakness).catch(() => 0);
         // The viewer's real passive auto-damage/hour (gear + pet + element) — so gear changes visibly move it.
         const myLevel = mine?.level || lvl(goldRow?.xp || 0);
         const myAutoPerHour = Math.round(autoPerHour(myLevel, autoStats(myStats, myPet?.stats || {})) * em.mult);
@@ -711,7 +727,8 @@ export async function getBossState(buyerId = null) {
         // Your headline ticket count MIRRORS your roster card exactly, so the number you see for yourself is
         // the same number everyone else sees for you — no more mismatches.
         const myDmgTickets = mine?.dmgTickets ?? Math.floor(dmg / divisor);
-        you = { attacksLeft: Math.max(0, dailyCap - used), strikeCap: dailyCap, strikeSources: strikeSources(capArgs), dmg, tickets: myDmgTickets, dmgTickets: myDmgTickets, gold: goldRow?.gold || 0, boosts, element: { matches: em.matches, bonusPct: em.bonusPct }, autoPerHour: myAutoPerHour, cheersLeft: cheerStatus.left, cheersPerDay: cheerStatus.perDay,
+        you = { targets, critPct: Math.round(critProb * 100), relicPct: relicPctNow, relics: await relicState(buyerId).catch(() => null),
+            attacksLeft: Math.max(0, dailyCap - used), strikeCap: dailyCap, strikeSources: strikeSources(capArgs), dmg, tickets: myDmgTickets, dmgTickets: myDmgTickets, gold: goldRow?.gold || 0, boosts, element: { matches: em.matches, bonusPct: em.bonusPct }, autoPerHour: myAutoPerHour, cheersLeft: cheerStatus.left, cheersPerDay: cheerStatus.perDay,
             // ── WHY YOUR TICKETS MIGHT NOT BE IN THE HAT ─────────────────────────────────────────────
             // Two ways to be out of the real-world draw, and both are stated rather than discovered.
             // `raffleHouse` is staff and the owner — permanent, and the reason is that the shop cannot
@@ -742,7 +759,12 @@ export async function getBossState(buyerId = null) {
             // could reconcile them. Carried here so the screen can say where it came from rather than
             // leaving it as a number that does not add up. See migration 476.
             hpCarried: Number(boss.hp_carried) || 0,
-            imageUrl: boss.image_url || null,
+            // The later forms have their own portrait once drawn; until then the original stands in.
+            imageUrl: (boss.phase_art && boss.phase_art[String(boss.phase || 1)]) || boss.image_url || null,
+            phase: Number(boss.phase) || 1,
+            phaseName: PHASE_NAMES[Number(boss.phase) || 1] || "",
+            parts: parts ? PART_KEYS.map((k) => ({ key: k, name: BOSS_PARTS[k].name, favours: BOSS_PARTS[k].favours, ...parts[k],
+                effect: BOSS_PARTS[k].broken.text, effectName: BOSS_PARTS[k].broken.name })) : [],
             backgroundUrl: boss.background_url || null,
             rewards: boss.rewards_text || null,
             prize: boss.prize_name ? { name: boss.prize_name, imageUrl: boss.prize_image_url || null } : null,
@@ -918,10 +940,12 @@ export async function getBossStrikesLeft(buyerId) {
         memberBonusStrikes(buyerId).catch(() => 0),
         getPetCombatBonus(buyerId).catch(() => ({ stats: {} })),
     ]);
+    const fx = await breakEffectsFor(boss).catch(() => ({ strikes: 0 }));
     const dailyCap = dailyStrikeCap({
         extraStrike: (myStats.extra_strike || 0) + (myPet?.stats?.extra_strike || 0) + petExtraStrikeToday(buyerId, myPet?.proc?.extraStrikeChance || 0),
         equippedIds: myIds,
         bonusStrikes,
+        breakStrikes: fx.strikes,
     });
     return Math.max(0, dailyCap - used);
 }
@@ -933,6 +957,7 @@ async function markDefeatIfDead(bossId, hp, defeatedBy = null) {
         .queryOne(`UPDATE boss_event SET defeated_at = NOW(), defeated_by = $2, status = 'ended' WHERE id = $1 AND defeated_at IS NULL RETURNING id`, [bossId, defeatedBy])
         .catch(() => null);
     if (won) await finalizeBossKill(bossId).catch(() => {});
+    if (won) await awardKillShards(bossId).catch(() => {});
     return true;
 }
 
@@ -1392,10 +1417,15 @@ async function activateNextBoss(prevBoss) {
 }
 
 // The big daily MANUAL ability. Level-scaled, splashy (returns crit + an ability name for the animation).
-export async function attackBoss(buyerId) {
+export async function attackBoss(buyerId, { target = DEFAULT_PART } = {}) {
     if (!buyerId) return { error: "unauthorized" };
     const boss = await getActiveBoss();
     if (!boss || boss.hp <= 0 || boss.defeated_at) return { error: "defeated" };
+    const part = isPart(target) ? target : DEFAULT_PART;
+    const [breakFx, relicPctNow] = await Promise.all([
+        breakEffectsFor(boss).catch(() => ({ critChance: 0, autoMult: 1, strikes: 0 })),
+        relicBonusPct(buyerId, boss.weakness).catch(() => 0),
+    ]);
 
     const [gearStats, equippedIds, petBonus, badgeStats] = await Promise.all([
         getEquippedStats(buyerId).catch(() => ({})),
@@ -1411,7 +1441,7 @@ export async function attackBoss(buyerId) {
     const stats = {
         ...gearStats,
         might: (gearStats.might || 0) + ((ps.might || 0) + (ps.ferocity || 0)) * bb + (badgeStats.might || 0),
-        crit_chance: (gearStats.crit_chance || 0) + (ps.crit_chance || 0) * bb + (badgeStats.crit_chance || 0),
+        crit_chance: (gearStats.crit_chance || 0) + (ps.crit_chance || 0) * bb + (badgeStats.crit_chance || 0) + breakFx.critChance,
         crit_power: (gearStats.crit_power || 0) + (ps.crit_power || 0) * bb + (badgeStats.crit_power || 0),
         extra_strike: (gearStats.extra_strike || 0) + (ps.extra_strike || 0) + petExtraStrikeToday(buyerId, petBonus?.proc?.extraStrikeChance || 0),
         // All three sources, and NOT amplified by Beastbond — luck is luck, it is not the pet's contribution
@@ -1420,7 +1450,7 @@ export async function attackBoss(buyerId) {
         fortune: (gearStats.fortune || 0) + (ps.fortune || 0) + (badgeStats.fortune || 0),
     };
     // Extra daily strikes come from gear + pets (extra_strike) AND signatures AND used consumables (potions).
-    const dailyCap = dailyStrikeCap({ extraStrike: stats.extra_strike, equippedIds, bonusStrikes: await memberBonusStrikes(buyerId).catch(() => 0) });
+    const dailyCap = dailyStrikeCap({ extraStrike: stats.extra_strike, equippedIds, bonusStrikes: await memberBonusStrikes(buyerId).catch(() => 0), breakStrikes: breakFx.strikes });
     const used = await manualAttacksToday(buyerId, boss.id);
     if (used >= dailyCap) return { error: "no_attacks_left", attacksLeft: 0 };
 
@@ -1507,7 +1537,12 @@ export async function attackBoss(buyerId) {
     // around the ceiling for the whole roster; it is the one consumable whose worth does not depend on how
     // much gear you are already carrying.
     const edgeMult = await memberEdgeMult(buyerId).catch(() => 1);
-    const damage = Math.round(swing.damage * edgeMult * stack + (onHit.bonusDamage || 0));
+    // ── WHERE YOU AIMED, AND WHAT YOU HAVE KEPT ─────────────────────────────────────────────────────────
+    // Both beside the whetstone and outside the cap, for its reason: a choice that pays nobody at the ceiling
+    // is no choice for the people who play most. Both are small (boss-parts.js).
+    const tMult = targetMult(part, { crit: swing.crit, elemBonus: elem.bonusPct / 100 });
+    const relicMult = 1 + relicPctNow / 100;
+    const damage = Math.round(swing.damage * edgeMult * tMult * relicMult * stack + (onHit.bonusDamage || 0));
     const crit = swing.crit;
     const ability = pickAbility(crit);
 
@@ -1565,7 +1600,11 @@ export async function attackBoss(buyerId) {
     await grantCandy(buyerId, "boss_strike").catch(() => {});
     await rollTicket(buyerId, "boss_strike").catch(() => {});
 
+    // The part takes the blow, the striker takes a shard of this boss, and the boss may change form.
+    const broke = await recordPartDamage(boss, buyerId, part, damage).catch(() => null);
+    await addShards(buyerId, boss.id, 1);
     const defeated = await markDefeatIfDead(boss.id, row.hp, buyerId);
+    const phased = defeated ? null : await advancePhase(boss.id).catch(() => null);
     await syncEarnedBadges(buyerId).catch(() => {});
 
     // Report the EFFECTIVE hp (stored minus pending passive drain) so the client's bar stays consistent
@@ -1595,7 +1634,7 @@ export async function attackBoss(buyerId) {
             stone = await rollStone(buyerId, STONE_SOURCES.boss_kill.chance, "boss_kill");
         } catch { /* never let it fail the kill */ }
     }
-    return { ok: true, damage, crit, ability, stone, proc: sig.proc || setHit.proc || petProc || elemProc, hp: effectiveHp, autoDps, maxHp: row.max_hp, defeated, attacksLeft: Math.max(0, dailyCap - (used + 1)), name: boss.name, capped };
+    return { ok: true, damage, crit, ability, stone, proc: sig.proc || setHit.proc || petProc || elemProc, hp: effectiveHp, autoDps, maxHp: row.max_hp, defeated, attacksLeft: Math.max(0, dailyCap - (used + 1)), name: boss.name, capped, part, broke, phased };
 }
 
 // ── UNLEASH EVERYTHING ───────────────────────────────────────────────────────────────────────────────────────
@@ -1610,13 +1649,13 @@ export async function attackBoss(buyerId) {
 // no message. Potions stack without limit, so a strike you earned should always be a strike you can throw.
 // The loop already ends on its own the instant the boss dies or attacksLeft hits 0 — this number only exists
 // so a bug upstream cannot spin here forever, and 500 sequential swings is far past any real loadout.
-export async function unleashBoss(buyerId, max = 500) {
+export async function unleashBoss(buyerId, max = 500, { target = DEFAULT_PART } = {}) {
     if (!buyerId) return { error: "unauthorized" };
     const hits = [];
     let last = null;
     let stoppedEarly = null;
     for (let i = 0; i < max; i += 1) {
-        const r = await attackBoss(buyerId);
+        const r = await attackBoss(buyerId, { target });
         if (r?.error) {
             // The first swing failing is a real error; failing later means the flurry was cut short — and
             // that used to happen in total silence, so "I spent three strikes and it hit once" had nothing
@@ -1626,12 +1665,16 @@ export async function unleashBoss(buyerId, max = 500) {
             break;
         }
         last = r;
-        hits.push({ damage: r.damage, crit: r.crit, ability: r.ability, proc: r.proc });
+        hits.push({ damage: r.damage, crit: r.crit, ability: r.ability, proc: r.proc, broke: r.broke || null, phased: r.phased || null });
         if (r.defeated || r.attacksLeft <= 0) break;
     }
     if (!hits.length) return { error: "no_attacks_left", attacksLeft: 0 };
+    // A break or a phase change on ANY swing of the flurry, not only the last one.
+    const broke = hits.find((h) => h.broke)?.broke || null;
+    const phased = hits.find((h) => h.phased)?.phased || null;
     return {
         ...last,
+        broke, phased,
         hits,
         strikes: hits.length,
         stoppedEarly,          // null, or why the flurry ended before your strikes ran out
@@ -1777,7 +1820,8 @@ export async function runBossAutoTick() {
         getPackPetBonuses().catch(() => new Map()),
         getElementOverridesForMembers(members.map((m) => m.id)).catch(() => new Map()),
     ]);
-    const buffMult = await activeDamageMult().catch(() => 1);
+    // A broken hide (boss-parts.js) raises everybody's passive damage until the kill.
+    const buffMult = (await activeDamageMult().catch(() => 1)) * (await breakEffectsFor(boss).catch(() => ({ autoMult: 1 }))).autoMult;
     const rows = members
         .map((m) => {
             // Elemental affinity now boosts PASSIVE auto-damage too (not just manual): matching-element gear
@@ -1806,5 +1850,6 @@ export async function runBossAutoTick() {
     await Promise.allSettled(rows.map((r) => bumpQuestProgress(r.id, "boss_damage", r.damage)));
 
     const defeated = await markDefeatIfDead(boss.id, hpRow.hp);
+    if (!defeated) await advancePhase(boss.id).catch(() => null);
     return { applied: total, fighters: rows.length, hp: hpRow.hp, defeated };
 }

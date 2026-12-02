@@ -6,7 +6,7 @@ import { broadcastBoss } from "@/lib/marketplace/boss-broadcast.js";
 import { pickWeakness } from "@/lib/marketplace/boss-weakness.js";
 import { projectBossHp, BOSS_HP_MULT } from "@/lib/marketplace/boss.js";
 import { itemById } from "@/lib/marketplace/items.js";
-import { generateImage, generateSceneImage, storeImage } from "@/lib/marketplace/openai-image.js";
+import { editImage, generateImage, generateSceneImage, storeImage } from "@/lib/marketplace/openai-image.js";
 
 // Store a finished PNG (base64, generated directly on the phone) as the boss art — fast, no OpenAI wait.
 export async function setBossArt(bossId, base64) {
@@ -133,6 +133,33 @@ export async function generateBossArt(bossId, prompt) {
     return url;
 }
 
+// ── THE LATER FORMS (boss-parts.js phases) ──────────────────────────────────────────────────────────────────
+// Two edits of the boss's OWN portrait, so it is unmistakably the same creature getting worse — a fresh draw
+// would be a different monster. Medium, like the portrait. Never high. Two images per boss, drawn with the rest
+// of its art, about six cents.
+const PHASE_ART_PROMPT = {
+    2: "The SAME creature in the SAME pose, framing and facing as the reference image, now ENRAGED and wounded: a few cracks and scars across its body, chipped armour or horns, eyes blazing brighter, its elemental effects flaring wilder off the BODY. Keep the head and two eyes clearly visible and unobscured. Same art style, same colours, transparent background, no text, no border.",
+    3: "The SAME creature in the SAME pose, framing and facing as the reference image, now DESPERATE and badly beaten: deep cracks glowing from within, a broken horn or torn wing, smoke rising off its body, eyes wild and furious. Keep the head and two eyes clearly visible and unobscured. Same art style, same colours, transparent background, no text, no border.",
+};
+export async function generateBossPhaseArt(bossId, phases = [2, 3]) {
+    const boss = await db.queryOne(`SELECT id, image_url, phase_art FROM boss_event WHERE id = $1`, [bossId]).catch(() => null);
+    if (!boss?.image_url) throw new Error("Boss has no portrait to build its later forms from");
+    const art = { ...(boss.phase_art || {}) };
+    // ONE TRY A DAY. This runs off the hourly boss-art cron; an edit that kept failing after it had been billed
+    // would otherwise be paid for twenty-four times a day.
+    if (art.tried && Date.now() - Date.parse(art.tried) < 24 * 3600 * 1000) return art;
+    art.tried = new Date().toISOString();
+    await db.query(`UPDATE boss_event SET phase_art = $2::jsonb WHERE id = $1`, [bossId, JSON.stringify(art)]);
+    const buf = Buffer.from(await (await fetch(boss.image_url)).arrayBuffer());
+    for (const n of phases) {
+        if (art[String(n)] || !PHASE_ART_PROMPT[n]) continue;
+        const url = await editImage(buf, PHASE_ART_PROMPT[n], { size: "1024x1024", pathPrefix: "marketplace/boss", quality: "medium", meta: { origin: "admin", label: `Boss phase ${n}` } });
+        art[String(n)] = url;
+        await db.query(`UPDATE boss_event SET phase_art = $2::jsonb WHERE id = $1`, [bossId, JSON.stringify(art)]);
+    }
+    return art;
+}
+
 // Auto-heal a boss's art: generate whatever's missing (portrait and/or background). Used by the boss-art cron
 // so an AUTO-SPAWNED boss (activateNextBoss creates the row with no art when no admin draft is queued) gets a
 // real portrait + stage within a cron cycle instead of showing the fallback silhouette. Best-effort per image;
@@ -155,15 +182,22 @@ export async function ensureBossArt(bossId) {
             .then(() => { did.background = true; })
             .catch((e) => { did.errors.push(`background: ${e?.message || e}`); });
     }
+    // Its later forms, once there is a portrait to draw them from.
+    const fresh = await db.queryOne(`SELECT image_url, phase_art FROM boss_event WHERE id = $1`, [bossId]).catch(() => null);
+    if (fresh?.image_url && !(fresh.phase_art?.["2"] && fresh.phase_art?.["3"])) {
+        await generateBossPhaseArt(bossId)
+            .then(() => { did.phases = true; })
+            .catch((e) => { did.errors.push(`phases: ${e?.message || e}`); });
+    }
     if (!did.errors.length) delete did.errors;
     return did;
 }
 
 // Generate art for any LIVE boss that's missing it (the cron entrypoint). Returns what it touched.
 export async function ensureLiveBossArt() {
-    const boss = await db.queryOne(`SELECT id, name, image_url, background_url FROM boss_event WHERE status = 'live' AND defeated_at IS NULL ORDER BY started_at DESC LIMIT 1`).catch(() => null);
+    const boss = await db.queryOne(`SELECT id, name, image_url, background_url, phase_art FROM boss_event WHERE status = 'live' AND defeated_at IS NULL ORDER BY started_at DESC LIMIT 1`).catch(() => null);
     if (!boss) return { skipped: "no_live_boss" };
-    if (boss.image_url && boss.background_url) return { skipped: "already_has_art", boss: boss.name };
+    if (boss.image_url && boss.background_url && boss.phase_art?.["2"] && boss.phase_art?.["3"]) return { skipped: "already_has_art", boss: boss.name };
     const did = await ensureBossArt(boss.id);
     return { boss: boss.name, ...did };
 }
