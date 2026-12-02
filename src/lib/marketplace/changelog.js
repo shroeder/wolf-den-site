@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "farm-orders-and-crossbreeding",
+        date: "2026-12-02",
+        tag: "new",
+        title: "Town Orders, crossbreeding, and farm stats that count",
+        blurb: "The farm has more to it than waiting for a timer. Tap Orders on your farm and you'll find three requests from around town every day: a small, a medium and a large one, each asking for particular crops from your pantry. Fill one and it pays gold, XP and a chest, so it's worth planting for the board. The same panel has a second tab, the Seed Almanac, and that's where the bigger chase lives. Grow two crops at the same time, and when you harvest one while the other is still planted, there's a chance the harvest also gives you a seed for a crop nobody has grown before. There are twelve to find. The Almanac always shows which two parents make each one, more plots of the partner crop raise your odds, and so does Seed Luck. The rarest four need a crossbred crop as one of their parents. Your farm stats work harder too. Harvest Luck now improves the bonus loot itself, not just how often you find it. Pet XP now feeds your pet more from every harvest, not only from petting. And stats past their limits are no longer wasted: they add up to a chance at a bumper harvest, double gold and double crops, shown in the Decorate panel. The Warding Totem also now gives the 4% per level its card always said.",
+        href: "/marketplace/farm",
+    },
+    {
         key: "glimmer-twenty-six",
         date: "2026-12-01",
         tag: "new",
