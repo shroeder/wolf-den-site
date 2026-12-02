@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "boss-weak-points-phases-relics",
+        date: "2026-12-02",
+        tag: "new",
+        title: "Boss weak points, forms and relics",
+        blurb: "The world boss has more to it now. Before you strike, pick where to aim: the head, the hide or the legs. Each card shows what that aim does to YOUR strikes. The head pays off if you crit a lot, the hide pays off if your element matches the boss, and the legs are steady for everyone. Every part has a break bar the whole Den fills together. Break the head and everyone gets more crits. Break the hide and everyone's avatar hits harder between strikes. Break the legs and everyone gets an extra strike a day. Bosses also change form now: at two thirds and one third of their health they get angrier, look it, and switch to a new weakness, so the element that was best yesterday might not be today. Every strike, every break and the kill drop shards of that boss. Twenty shards and ten Tempered Steel forge a relic of it, and each relic adds 3% to your strikes against any boss weak to its element, up to 15%. There are new badges for breaking a part and for forging relics.",
+        href: "/marketplace/boss",
+    },
+    {
         key: "kitchen-mastery-and-pot",
         date: "2026-12-02",
         tag: "new",
