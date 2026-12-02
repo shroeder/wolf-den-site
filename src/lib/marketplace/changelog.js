@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "kitchen-mastery-and-pot",
+        date: "2026-12-02",
+        tag: "new",
+        title: "Recipe stars and the Experiment Pot",
+        blurb: "Two more things in the Kitchen. First, every dish now earns stars as you cook it: bronze, silver and gold. Each star keeps that dish off the bottom of its prize ladder, so a dish you've mastered never pays the consolation prize. The top two prizes are still a great cook and a lucky roll. Stars count every time you've ever cooked a dish, so you've probably already got some. Each recipe card shows its star and how many cooks to the next one. Second, there are twelve secret recipes that aren't in any book and don't drop from anything. Open the new Experiment tab, put any three different ingredients in the pot, and cook. If they're the right three, you learn the recipe. If not, you get a Mystery Stew for your pet, and the pot tells you whether one or two of your three belong together in a secret recipe. Your notebook keeps every combination you've tried, and the pot never charges you twice for the same one. There are new badges for gold stars and for finding the secrets.",
+        href: "/marketplace/cooking",
+    },
+    {
         key: "kitchen-meals",
         date: "2026-12-02",
         tag: "new",
