@@ -115,9 +115,11 @@ export const CONSUMABLES = {
     farm_fertilizer_crate: { name: "Fertilizer Crate", emoji: "📦", kind: "farm", desc: "A crate of 5 fertilizer for your crops.", price: 1500, effect: { type: "farm_fertilizer", count: 5 } },
     // Drop-only bumper crate — a bigger fertilizer haul from the better chests.
     farm_fertilizer_haul: { name: "Bumper Fertilizer Haul", emoji: "🚜", kind: "farm", price: null, desc: "A haul of 12 fertilizer for your crops.", effect: { type: "farm_fertilizer", count: 12 } },
-    // PETTING & LIKING — small daily top-ups for the social farm loops.
-    farm_pet_whistle: { name: "Pettin' Whistle", emoji: "🐕", kind: "farm", desc: "Grants +2 EXTRA pettings on your own pets today.", price: 400, effect: { type: "farm_petting", amount: 2 } },
-    farm_kindness_token: { name: "Kindness Token", emoji: "💝", kind: "farm", desc: "Grants +2 EXTRA farm ratings you can give today.", price: 300, effect: { type: "farm_rating", amount: 2 } },
+    // PETTING & LIKING — RETIRED 2026-12-02 with petting and rating themselves (pet-expeditions.js). Off the
+    // shop (price null) and out of every reward table; any left in a bag were refunded at their shop price
+    // and removed. The definitions stay so an old ledger row or activity line still resolves to a name.
+    farm_pet_whistle: { name: "Pettin' Whistle", emoji: "🐕", kind: "farm", desc: "Retired along with petting.", price: null, effect: { type: "farm_petting", amount: 2 } },
+    farm_kindness_token: { name: "Kindness Token", emoji: "💝", kind: "farm", desc: "Retired along with farm ratings.", price: null, effect: { type: "farm_rating", amount: 2 } },
     // SAILING — BUYABLE so players can actually purchase into the sailing/dig/raid loops (the relics above are
     // all drop-only). Tailwind Charm speeds the current voyage; Prospector's Charm is a buyable dig-luck;
     // Raiding Horn a buyable raid restore.
@@ -289,7 +291,7 @@ const SHOP_ORDER = [
     "treat_bone", "treat_snack", "treat_toy", "treat_feast", "treat_golden", "treat_kibble",
     "spin_lucky_coin",
     // Non-combat activity supplies.
-    "farm_growth_tonic", "farm_seed_packet", "farm_seed_crate", "farm_seed_vault", "farm_harvest_charm", "farm_fertilizer_crate", "farm_pet_whistle", "farm_kindness_token",
+    "farm_growth_tonic", "farm_seed_packet", "farm_seed_crate", "farm_seed_vault", "farm_harvest_charm", "farm_fertilizer_crate",
     "sail_tailwind_charm", "sail_prospectors_charm", "sail_raiding_horn",
 ];
 

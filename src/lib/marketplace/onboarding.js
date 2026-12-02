@@ -36,7 +36,7 @@ export const ONBOARDING_TASKS = [
     { key: "first_boss", icon: "⚔️", label: "Strike the weekly boss", desc: "Everyone fights the same boss. Damage earns raffle tickets.", gold: 150, events: ["boss_attack"] },
     { key: "first_forge", icon: "🔨", label: "Use the forge", desc: "Salvage gear into parts, hammer parts into better gear.", gold: 125, events: ["craft_salvage", "craft_enhance"] },
     { key: "first_chest", icon: "🧰", label: "Open a chest", desc: "Chests are where most of your early gear comes from.", gold: 75, events: ["open_chest"] },
-    { key: "first_town", icon: "🏘️", label: "Visit the town", desc: "The plaza has a merchant, a tavern and other members' pets.", gold: 75, events: ["pet_other", "town_merchant", "tavern_barkeep", "stockade_act"] },
+    { key: "first_town", icon: "🏘️", label: "Visit the town", desc: "The plaza has a merchant, a tavern and other members' pets.", gold: 75, events: ["pet_other", "expedition_borrow", "town_merchant", "tavern_barkeep", "stockade_act"] },
 
     // The real shop.
     { key: "first_checkin", icon: "📅", label: "Check in for the day", desc: "A daily streak pays more the longer you keep it.", gold: 100, events: ["daily_checkin"] },

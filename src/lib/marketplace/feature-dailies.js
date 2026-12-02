@@ -36,12 +36,13 @@ export const FEATURE_DAILIES = {
     farm: [
         { key: "farm_harvest3", label: "Harvest 3 crops", metric: "harvest_crop", need: 3, reward: { gold: 75 }, rewardLabel: "+75 gold" },
         { key: "farm_plant2", label: "Plant 2 seeds", metric: "plant_seed", need: 2, reward: { gold: 45 }, rewardLabel: "+45 gold" },
-        { key: "farm_pet2", label: "Pet 2 companions", metric: "pet_animal", need: 2, reward: { gold: 60 }, rewardLabel: "+60 gold" },
+        { key: "farm_pet2", label: "Collect 2 expeditions", metric: "expedition_claim", need: 2, reward: { gold: 60 }, rewardLabel: "+60 gold" },
         // The chest moves to the visiting bounty rather than being minted twice: a full farm day still pays
         // exactly ONE chest, it is just no longer claimable without leaving your own patch. The petting one
         // pays the biggest gold on the card because it asks the most — you have to be on someone else's farm.
-        { key: "farm_rate2", label: "Rate 2 neighbours' farms", metric: "farm_rate", need: 2, reward: { gold: 100 }, rewardLabel: "+100 gold" },
-        { key: "farm_petother2", label: "Pet 2 of a neighbour's pets", metric: "pet_other", need: 2, reward: { gold: 100 }, rewardLabel: "+100 gold" },
+        // Rating and petting other people's pets are retired (pet-expeditions.js). Sending and borrowing replace them.
+        { key: "farm_rate2", label: "Send 2 expeditions", metric: "expedition_send", need: 2, reward: { gold: 100 }, rewardLabel: "+100 gold" },
+        { key: "farm_petother2", label: "Borrow a neighbour's pet for a trip", metric: "expedition_borrow", need: 1, reward: { gold: 100 }, rewardLabel: "+100 gold" },
     ],
     sailing: [
         { key: "sail_voyage1", label: "Set sail on a voyage", metric: "voyage_start", need: 1, reward: { gold: 60 }, rewardLabel: "+60 gold" },

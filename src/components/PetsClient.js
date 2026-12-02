@@ -8,6 +8,7 @@ import PetArt from "@/components/PetArt";
 import PetEnshrine from "@/components/PetEnshrine";
 import PetStonesRow from "@/components/PetStonesRow";
 import PetEnshrineReveal from "@/components/PetEnshrineReveal";
+import PetExpeditions from "@/components/PetExpeditions";
 import { COLLECTIBLES, collectibleById, petPassive, petSpecialPassive, petPassiveLevelMult, petPrice, petUnlockText, PET_STAT_META } from "@/lib/marketplace/collectibles";
 import { FORTUNE_SHORT } from "@/lib/marketplace/fortune";
 import { petPerkAt, petRealWorld } from "@/lib/marketplace/pet-perks";
@@ -153,6 +154,7 @@ function Stars({ level = 1, max = 6, className = "", stone = null }) {
 // and active (equipped) buffs, and equip / buy actions.
 export default function PetsClient() {
     const [state, setState] = useState(null);
+    const [tripsOpen, setTripsOpen] = useState(false);
     const [filter, setFilter] = useState("");
     // "rarity" (the collection's own order) or "xp" (what you are actually levelling).
     const [sort, setSort] = useState("rarity");
@@ -668,6 +670,7 @@ export default function PetsClient() {
 
     return (
         <div className="stack reveal">
+            {tripsOpen ? <PetExpeditions onClose={() => setTripsOpen(false)} onWallet={() => { try { window.dispatchEvent(new Event("wolfden-hud-refresh")); } catch { /* ok */ } }} /> : null}
             {!detail && (<>
             <PetStonesRow
                 stones={state?.ascension?.stones}
@@ -685,6 +688,12 @@ export default function PetsClient() {
                             <strong>Every pet you own</strong> stacks a passive bonus; <strong>equip one</strong> for a much stronger active buff.
                         </p>
                     </div>
+                    {state?.signedIn ? (
+                        <button type="button" onClick={() => setTripsOpen(true)}
+                            style={{ padding: "9px 16px", borderRadius: 999, fontWeight: 800, fontSize: "0.9rem", cursor: "pointer", border: "1px solid rgba(120,220,160,0.6)", background: "linear-gradient(180deg, rgba(20,48,34,0.96), rgba(12,32,22,0.96))", color: "#c8f5da" }}>
+                            Expeditions
+                        </button>
+                    ) : null}
                 </div>
                 {state ? (
                     <div style={{ marginTop: 12, display: "grid", gap: 12 }}>

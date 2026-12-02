@@ -28,7 +28,7 @@ const SYSTEMS = [
     // ── FARM ─────────────────────────────────────────────────────────────────────────────────────────────
     { key: "farm_crops", label: "Crops", area: "Farm", events: ["plant_seed", "harvest_crop", "fertilize_crop"] },
     { key: "farm_deco", label: "Decorations", area: "Farm", events: ["place_deco", "arrange_deco", "deco_unlock"] },
-    { key: "farm_pets", label: "Pets on the farm", area: "Farm", events: ["feed_pet", "feed_pet_bulk", "feed_other", "pet_farm", "pet_other", "loot_pig"] },
+    { key: "farm_pets", label: "Pets on the farm", area: "Farm", events: ["feed_pet", "feed_pet_bulk", "feed_other", "pet_farm", "pet_other", "loot_pig", "expedition_send", "expedition_claim", "expedition_borrow"] },
     { key: "farm_rating", label: "Farm ratings", area: "Farm", events: ["farm_rate"] },
     { key: "farm_encounters", label: "Critter encounters", area: "Farm", events: ["farm_encounter"] },
     { key: "pets", label: "Pet collection", area: "Farm", events: ["buy_pet", "equip_pet", "pet_share_offer", "pet_share_accept"] },

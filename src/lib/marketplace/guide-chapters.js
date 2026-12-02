@@ -95,7 +95,7 @@ export const GUIDE_CHAPTERS = [
         id: "town", name: "The Town", minLevel: 3, tint: "#8fd8ff", icon: "/images/guide/ch-town.webp",
         blurb: "Where the other members actually are.",
         steps: [
-            { key: "town_pet", label: "Pet somebody else's animal", why: "Everyone's hero and pets stand in the plaza. Petting one pays you both, and it's the fastest way to meet the rest of the Den.", href: "/marketplace/town", cta: "Go to town", gold: 100, events: ["pet_other"] },
+            { key: "town_pet", label: "Borrow somebody else's pet", why: "Take another member's pet on an expedition. Their pet gets XP, they get a cut of the gold, and you keep the loot.", href: "/marketplace/pets", cta: "Open your pets", gold: 100, events: ["pet_other", "expedition_borrow"] },
             { key: "town_rate", label: "Rate a farm", why: "Three ratings a day, one per person. Farms rank against each other on the total, so a visit is worth something to whoever built it.", href: "/marketplace/town", cta: "Visit a farm", gold: 100, events: ["farm_rate"] },
             { key: "town_quest", label: "Finish a town quest", why: "You don't sign up for these. The Quartermaster posts five a day — the same five for everyone — and they're jobs you were going to do anyway. Do one, then collect the gold off him.", href: "/marketplace/town", cta: "See the board", gold: 100, events: ["town_quest"] },
         ],

@@ -433,8 +433,8 @@ export const SYSTEM_PERK_CAP = {
                         // pet cannot be the reason that ceiling moves for everybody. A sink either way — it
                         // mints nothing, it buys the same upgrades sooner
     neverturns: 75,     // COUNTED IN RAIDS: /25 at the consumer, so this ceiling is three extra a day
-    green_thumb: 40,    // a seed from rating; rating is already daily-capped
-    pack_visit: 50,     // share of the XP, never more than half
+    green_thumb: 40,    // added to an expedition's seed chance in the Far Fields (rating, its old home, is retired)
+    pack_visit: 50,     // share of an expedition's pet XP, never more than half
     truffle_hog: 100,   // +100% = the 2x ceiling agreed in review
     night_angler: 30,   // only applies outside store hours
     second_wind: 1,     // binary — one free recharge, not a scaling percentage
@@ -628,8 +628,8 @@ function perkDescRaw(key, v, level = 1) {
         case "neverturns": return `+${Math.floor(v / 25)} sea raid${Math.floor(v / 25) === 1 ? "" : "s"} a day`;
         case "recipe_nose": return `+${v}% chance anything that can drop a recipe does`;
         // ── The eight designed in review. Each states the number AND what it buys you. ────────────────────
-        case "green_thumb": return `${v}% chance rating a friend's farm drops you a seed too`;
-        case "pack_visit": return `Petting or feeding on someone else's farm also gives YOUR equipped pet ${v}% of that XP`;
+        case "green_thumb": return `+${v}% chance a trip to the Far Fields brings back a seed too`;
+        case "pack_visit": return `Every expedition you collect also gives YOUR equipped pet ${v}% of that trip's pet XP`;
         // The pig is a ONCE-PER-DAY claim, not a spawn timer — so "1.5x as often" would be meaningless. At
         // 100 (the cap) it comes back every day; below that it's a chance. That IS the agreed 2x.
         case "truffle_hog": return v >= 100

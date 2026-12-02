@@ -19,7 +19,7 @@ import { itemSpriteFor } from "@/lib/marketplace/item-sprites.js";
 import { getGarden, farmPetCapBonus, dropSeedFrom, plotCount } from "@/lib/marketplace/farm-crops.js";
 import { trackActivity } from "@/lib/marketplace/activity.js";
 import { bumpQuestProgress } from "@/lib/marketplace/quests.js";
-import { farmRatingBits, farmLoveBoard } from "@/lib/marketplace/farm-rating.js";
+import { farmLoveBoard } from "@/lib/marketplace/farm-rating.js";
 import { decoState, getPlacements } from "@/lib/marketplace/farm-decorations.js";
 import { getStandState } from "@/lib/marketplace/petting-stand.js";
 import { farmBonuses } from "@/lib/marketplace/farm-bonus.js";
@@ -27,6 +27,7 @@ import { syncEarnedBadges } from "@/lib/marketplace/badges.js";
 import { powerRoll, hasPower, equippedPowers, claimPowerUse } from "@/lib/marketplace/ascension-powers.js";
 import { mint } from "@/lib/marketplace/gold-rate.js";
 import { surpriseChest, SURPRISE_WEIGHT } from "@/lib/marketplace/chests.js";
+import { expeditionsReady } from "@/lib/marketplace/pet-expeditions.js";
 
 // The Farm: a member's owned pets roam a little pasture. You can PET pets — a shared daily budget of 3
 // (rechargeable for gold at a doubling cost), spent on your OWN pets (once/day/pet) OR a friend's pets when
@@ -294,8 +295,8 @@ function flatBudget(b, own) {
 
 // The "your own farm" extras: treats you own + a treat shop + your wallet + the petting budget. Reused on load
 // and after a buy/recharge so the client can patch without a full refetch.
-async function farmMineBits(buyerId, mine = true) {
-    const [cons, wallet, rawBudget] = await Promise.all([
+async function farmMineBits(buyerId) {
+    const [cons, wallet] = await Promise.all([
         listConsumables(buyerId).catch(() => ({ stash: [], shop: [] })),
         db.queryOne(
             `SELECT COALESCE(gold, 0) AS gold, COALESCE(store_credit_cents, 0) AS cc,
@@ -305,10 +306,9 @@ async function farmMineBits(buyerId, mine = true) {
                     (pig_again_day = ${DAY} AND pig_second_day IS DISTINCT FROM ${DAY}) AS pig_again
                FROM mkt_buyer WHERE id = $1`, [buyerId]
         ).catch(() => null),
-        pettingBudget(buyerId),
     ]);
-    // Show the budget for the pets you're actually looking at: your own pool on your farm, the others pool on a friend's.
-    const petting = flatBudget(rawBudget, mine);
+    // Petting is retired (pet-expeditions.js): there is no budget to show any more.
+    const petting = null;
     // listConsumables returns owned items under `stash` (NOT `owned`) — reading the wrong key is why banked
     // treats never showed and you could only buy. Feed from your real stash.
     // ── ANYTHING THAT FEEDS A PET BELONGS IN THE FEED LIST ───────────────────────────────────────────────
@@ -486,60 +486,34 @@ export async function farmVisitors(farmOwnerId, viewerId) {
 // zero however many animals are un-petted.
 export async function farmNav(buyerId) {
     if (!buyerId) return { cropsReady: 0, petNudge: 0 };
-    const [budget, upRow] = await Promise.all([
-        pettingBudget(buyerId).catch(() => null),
-        db.queryOne(`SELECT COALESCE(farm_upgrades,'{}'::jsonb) AS up FROM mkt_buyer WHERE id = $1`, [buyerId]).catch(() => null),
-    ]);
+    const upRow = await db.queryOne(`SELECT COALESCE(farm_upgrades,'{}'::jsonb) AS up FROM mkt_buyer WHERE id = $1`, [buyerId]).catch(() => null);
     // Bounded by the plots you own, exactly as getGarden bounds its loop — a row for a slot beyond your plot
     // count is not a crop the screen would ever draw, so it must not light the badge either.
     const slots = plotCount(upRow?.up || {});
-    const readyRow = await db.queryOne(
-        `SELECT COUNT(*)::int AS n FROM mkt_farm_plot WHERE buyer_id = $1 AND slot < $2 AND ready_at <= NOW()`,
-        [buyerId, slots],
-    ).catch(() => null);
-
-    const left = Number(budget?.own?.left) || 0;
-    let petNudge = 0;
-    if (left > 0) {
-        const [st, pettedRows] = await Promise.all([
-            petsState(buyerId, { sync: false }).catch(() => null),
-            db.query(`SELECT pet_id FROM mkt_pet_level WHERE buyer_id = $1::text AND petted_day = ${DAY}`, [buyerId]).catch(() => []),
-        ]);
-        const pettedToday = new Set((pettedRows || []).map((r) => r.pet_id));
-        const unpetted = (st?.ownedIds || []).filter((id) => !pettedToday.has(id)).length;
-        petNudge = Math.min(left, unpetted);
-    }
-    return { cropsReady: Number(readyRow?.n) || 0, petNudge };
+    const [readyRow, back] = await Promise.all([
+        db.queryOne(
+            `SELECT COUNT(*)::int AS n FROM mkt_farm_plot WHERE buyer_id = $1 AND slot < $2 AND ready_at <= NOW()`,
+            [buyerId, slots],
+        ).catch(() => null),
+        // Was "pettings left today". Petting is retired (pet-expeditions.js); the pet half of the badge is now
+        // expeditions that are back and waiting. One query where the old one took a budget read and petsState.
+        expeditionsReady(buyerId).catch(() => 0),
+    ]);
+    return { cropsReady: Number(readyRow?.n) || 0, petNudge: back };
 }
 
 export async function getFarm(ownerId, viewerId) {
     if (!ownerId) return null;
-    const [owner, state, sprites, levelSprites, pettedRows] = await Promise.all([
+    const [owner, state, sprites, levelSprites] = await Promise.all([
         db.queryOne(`SELECT id, display_name, alias, avatar_sprite_url, avatar_sprite_flip, equipped_border, farm_bg_draft_url, (SELECT url FROM mkt_farm_bg WHERE id = b.farm_bg_active_id) AS farm_bg_active_url, COALESCE(sprite_brightness, 1.0) AS sprite_brightness FROM mkt_buyer b WHERE id = $1`, [ownerId]).catch(() => null),
         petsState(ownerId).catch(() => null),
         getPetSpriteData().catch(() => ({})),
         getPetSpriteLevelData().catch(() => ({})),
-        db.query(`SELECT pet_id FROM mkt_pet_level WHERE buyer_id = $1::text AND petted_day = ${DAY}`, [ownerId]).catch(() => []),
     ]);
     if (!owner || !state) return null;
     const mineFarm = String(viewerId) === String(ownerId);
-    // ── ⚠️ ON A FRIEND'S FARM, "PETTED" MEANS *YOU* PETTED IT ───────────────────────────────────────
-    // This was always the OWNER's petted-today set, which is the right answer on your own farm and the
-    // wrong one on anybody else's: it greyed out the animals THEY had already fussed over and left the
-    // ones you had just petted looking untouched. Harmless while a visitor could only pet three a day and
-    // actively confusing now there is a once-per-pet rule to show — a visitor needs to see which ones they
-    // have already done, which is a fact about the visitor.
-    const visitorPetted = !mineFarm && viewerId
-        ? await db.query(
-            `SELECT DISTINCT pet_id FROM mkt_pet_visit
-              WHERE petter_id = $1
-                AND (created_at AT TIME ZONE 'America/Chicago')::date = (NOW() AT TIME ZONE 'America/Chicago')::date`,
-            [viewerId],
-        ).catch(() => [])
-        : [];
-    const pettedToday = new Set(
-        (mineFarm ? pettedRows : visitorPetted).map((r) => r.pet_id),
-    );
+    // Petting is retired (pet-expeditions.js), so nothing here is "petted today" any more and the two
+    // petted-today reads that used to sit here are gone with it.
     const mine = mineFarm;
     // Whose farm this is — a visitor sees the OWNER's enshrined forms, not their own.
     const { stoneMapFor } = await import("@/lib/marketplace/pet-ascension.js");
@@ -571,18 +545,19 @@ export async function getFarm(ownerId, viewerId) {
                 maxed: Boolean(lvl?.maxed),
                 spriteUrl: sp?.url || null,
                 flip: sp?.flip === true,
-                petted: pettedToday.has(id),
+                petted: false,
             };
         })
         .filter((p) => p.spriteUrl);
     // The VIEWER's own treats / wallet / petting budget power the pet + feed actions — whether they're standing
     // on their own farm or a friend's. (On a friend's farm you can still pet, spending your budget, and feed
     // using your treats.) pettedToday only limits YOUR OWN pets; a friend's pets you can pet freely (budget cap).
-    const extras = viewerId ? await farmMineBits(viewerId, mine) : { treats: [], treatShop: [], wallet: null, petting: null, pigAvailable: false };
+    const extras = viewerId ? await farmMineBits(viewerId) : { treats: [], treatShop: [], wallet: null, petting: null, pigAvailable: false };
     // Your crops only show on your own farm (you tend your own garden).
     const [garden, ratingBits, placements, decorations, neighbours, collections, loveBoard] = await Promise.all([
         mine ? getGarden(ownerId).catch(() => null) : Promise.resolve(null),
-        farmRatingBits(ownerId, viewerId).catch(() => ({ rating: null })),
+        // Farm rating is retired with petting (pet-expeditions.js). The love board stays, frozen, as the all-time record.
+        Promise.resolve({ rating: null }),
         getPlacements(ownerId).catch(() => []), // the OWNER's placed decorations — rendered on any farm
         mine ? decoState(viewerId).catch(() => null) : Promise.resolve(null), // your inventory — manage on your own farm only
         // ⚠️ ON SOMEBODY ELSE'S FARM TOO, WHICH REVERSES THE NOTE THAT USED TO BE HERE. It read: "on someone
@@ -626,11 +601,12 @@ export async function getFarm(ownerId, viewerId) {
         canPet: Boolean(viewerId), // pet your own OR a friend's pets (spends your shared 3/day budget)
         // How many of your own pets you can actually pet RIGHT NOW (charges left ∩ un-petted pets) — nudges the
         // nav badge + an in-farm hint so a free daily reward never sits unclaimed.
-        petNudge: mine ? Math.min((extras.petting?.left) || 0, pets.filter((p) => !p.petted).length) : 0,
+        // Expeditions back and waiting (the farm has an Expeditions door). Was pettings left today.
+        petNudge: mine ? await expeditionsReady(ownerId).catch(() => 0) : 0,
         canFeed: Boolean(viewerId), // feed with your own treats
         petXp: PET_PET_XP,
         petGold: mine ? PET_PET_GOLD : PET_OTHER_GOLD,
-        pets: mine ? pets : pets.map((p) => ({ ...p, petted: false })),
+        pets: pets.map((p) => ({ ...p, petted: false })),
         placements, // decorations placed in this pasture (rendered for everyone)
         // THE PETTING STAND, for the OWNER of this farm — so a visitor sees whose pets are on display and how
         // rare each one is, which is the entire point of putting them there. Keyed off ownerId, never viewerId.

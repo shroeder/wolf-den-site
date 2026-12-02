@@ -79,6 +79,7 @@ const MINT_REASONS = new Set([
     "guide_step", "guide_chapter", "onboarding", "merchant_minigame",
     // Town Orders on the farm (farm-orders.js), declared the day it shipped. Not heavy: three a day per member.
     "farm_order",
+    "pet_expedition",
 ]);
 
 // -- AND WHY THE GAMBLING PAYOUTS ARE NOT IN THAT LIST ------------------------------------------------------

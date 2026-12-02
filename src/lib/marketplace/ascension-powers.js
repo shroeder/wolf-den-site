@@ -28,7 +28,7 @@ import { trackActivity } from "@/lib/marketplace/activity.js";
 export const ASCENSION_POWERS = {
 
     // ── ASCENDANT ──
-    open_gate: { item: "ascendant_aegis", name: "The Open Gate", tier: "ascendant", cls: "B", desc: "Petting and feeding on other people's farms never spends your daily budget." },
+    open_gate: { item: "ascendant_aegis", name: "The Open Gate", tier: "ascendant", cls: "B", desc: "One extra expedition slot for your pets." },
     cold_bait: { item: "ascendant_risen_blade", name: "Cold Bait", tier: "ascendant", cls: "B", desc: "Your first cast each day cannot land a common." },
     gaff: { item: "ascendant_risen_bulwark", name: "The Gaff", tier: "ascendant", cls: "B", desc: "A fish that beats your personal best for its species refunds the cast." },
     // ⚠️ IT FIRES ON A LOSS. The old wording — "lets you pass without a fight and keeps the spoils" —

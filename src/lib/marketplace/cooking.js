@@ -155,7 +155,7 @@ export const TIERS = [
         rewards: [
             { kind: "gold", min: 90, max: 160 },
             { kind: "parts", partTier: 1, min: 2, max: 4 },
-            { kind: "consumable", id: "farm_pet_whistle" },
+            { kind: "consumable", id: "treat_snack" },
             { kind: "consumable", id: "treat_bone" },
             { kind: "consumable", id: "farm_growth_tonic" },
             { kind: "chest", chestTier: "wooden" },

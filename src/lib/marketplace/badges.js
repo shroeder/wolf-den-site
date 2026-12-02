@@ -159,7 +159,8 @@ export async function getMemberMetrics(buyerId) {
     const farmRow = await db.queryOne(
         `SELECT COUNT(*) FILTER (WHERE event = 'harvest_crop')::int AS harvests,
                 COUNT(DISTINCT meta->>'seedId') FILTER (WHERE event = 'harvest_crop')::int AS crop_types,
-                COUNT(*) FILTER (WHERE event IN ('pet_farm', 'pet_other'))::int AS pets_petted,
+                -- Pettings, then expeditions collected once petting was retired (2026-12-02). Same badge, same ladder.
+                COUNT(*) FILTER (WHERE event IN ('pet_farm', 'pet_other', 'expedition_claim'))::int AS pets_petted,
                 COUNT(*) FILTER (WHERE event = 'feed_other')::int AS pets_fed,
                 COUNT(*) FILTER (WHERE event = 'place_deco')::int AS decos_placed,
                 COUNT(*) FILTER (WHERE event = 'fertilize_crop')::int AS fertilizer_used,

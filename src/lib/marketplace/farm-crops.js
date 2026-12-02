@@ -229,8 +229,9 @@ const SEED_TRICKLE = {
 export const FARM_UPGRADES = {
     plots: { name: "Extra Plot", emoji: "🟫", max: 5, base: 150, desc: "+1 planting plot" },
     grow: { name: "Green Thumb", emoji: "🌱", max: 5, base: 220, desc: "−8% grow time per level" },
-    seedluck: { name: "Forager", emoji: "🍀", max: 5, base: 160, desc: "×0.25 more seeds found per level (a multiplier on the find rate — never a guaranteed drop) from harvests, petting & the other games" },
-    petcap: { name: "Pet Whisperer", emoji: "🐾", max: 5, base: 240, desc: "+1 free petting every day" },
+    seedluck: { name: "Forager", emoji: "🍀", max: 5, base: 160, desc: "×0.25 more seeds found per level (a multiplier on the find rate — never a guaranteed drop) from harvests, expeditions & the other games" },
+    // petcap (Pet Whisperer, +1 free petting a day) was retired with petting on 2026-12-02 and every level
+    // bought was refunded at what it cost. farmPetCapBonus still reads the key and finds nothing.
     chest: { name: "Lucky Harvest", emoji: "🎁", max: 5, base: 300, desc: "+1% chance per level to bump a harvest reward up a loot tier" },
     seedsaver: { name: "Seed Saver", emoji: "🌰", max: 5, base: 200, desc: "+1% to keep the seed when you harvest" },
 };

@@ -28,6 +28,7 @@ import { FORTUNE_SHORT, fortunePct } from "@/lib/marketplace/fortune";
 import { SEED_PACKS } from "@/lib/marketplace/seed-packs";
 import Coin from "@/components/Coin";
 import FarmBoard from "@/components/FarmBoard";
+import PetExpeditions from "@/components/PetExpeditions";
 
 // A pet's OWNED (just-by-having-it) passive bonus, split into { icon, name, desc } so the modal can lay it out
 // as a clean labeled row instead of a run-on sentence. Earner stats explain the real income; combat stats show
@@ -58,7 +59,7 @@ const ownedBonusParts = (p, level = 1, maxed = false) => {
     // Say what the number DOES, not just what it's called. "+2% Pet Bond" tells you nothing on its own.
     const plain = {
         petXp: `Every pet you tend earns ${fmtVal(v)}% more XP, so your whole menagerie levels faster.`,
-        seedLuck: `${fmtVal(v)}% better odds of finding a seed from harvests, petting and the other games.`,
+        seedLuck: `${fmtVal(v)}% better odds of finding a seed from harvests, expeditions and the other games.`,
         growSpeed: `Crops finish ${fmtVal(v)}% sooner.`,
         angling: `${fmtVal(v)}% better odds a cast hooks a rarer fish than it should have.`,
         reelStrength: `Every fish you land measures ${fmtVal(v)}% longer.`,
@@ -291,7 +292,7 @@ function FindAFarm({ board, rating, query, setQuery, hits, seeking }) {
         <div className="farm-loveboard">
                     <div className="farm-loveboard-head">
                         <b>Most-loved farms</b>
-                        <span>tier-weighted · like 1 · love 2 · admire 3</span>
+                        <span>all-time, from before ratings were retired</span>
                     </div>
                     {/* Tap any farm to go and see it. With enough players a top ten stops being a
                         way to find anyone in particular, so this searches the WHOLE board and each
@@ -340,11 +341,10 @@ export default function FarmClient({ initial, viewingAlias }) {
     const router = useRouter();
     const [farm, setFarm] = useState(initial);
     const pets = useMemo(() => farm.pets || [], [farm.pets]);
-    // Live pet-charge nudge — recomputed from the budget left ∩ pets not yet petted, so the banner + tab badges
-    // clear the instant you pet (the server's petNudge is only the starting value at load).
-    const petsUnpetted = useMemo(() => pets.filter((p) => !p.petted).length, [pets]);
-    const liveNudge = farm.mine ? Math.max(0, Math.min(farm.petting?.left ?? farm.petNudge ?? 0, petsUnpetted)) : 0;
-    const todoCount = farm.mine ? (farm.rating?.charge?.left ?? 0) + (farm.petting?.others?.left ?? 0) : 0;
+    // Petting and rating were retired for Pet Expeditions (pet-expeditions.js). The nudge is now the number of
+    // trips that are back and waiting; the Today tab has no daily budget left to badge.
+    const liveNudge = farm.mine ? Math.max(0, Number(farm.petNudge) || 0) : 0;
+    const todoCount = 0;
     // Pets roam the FULL width of the backdrop now that the garden is its own view (no crops to avoid) — evenly
     // spread from the left edge to the right so they're never bunched or missing from the left side.
     const petMinX = FARM_PAD; // left edge of the pets' roaming band
@@ -804,6 +804,7 @@ export default function FarmClient({ initial, viewingAlias }) {
     const [plantingAll, setPlantingAll] = useState(false);
     const [quickOpen, setQuickOpen] = useState(false);   // the quality-of-life panel
     const [boardOpen, setBoardOpen] = useState(false);   // Town Orders + Seed Almanac
+    const [tripsOpen, setTripsOpen] = useState(false);   // Pet Expeditions
     const gardenAct = useCallback(async (body, key) => {
         setGardenBusy(key);
         const r = await post(body);
@@ -1242,6 +1243,11 @@ export default function FarmClient({ initial, viewingAlias }) {
                     Orders
                 </button>
             ) : null}
+            {farm.mine ? (
+                <button type="button" onClick={() => setTripsOpen(true)} title="Send your pets on expeditions" style={{ ...CTRL_PILL, border: "1px solid rgba(120,220,160,0.6)", background: "linear-gradient(180deg, rgba(20,48,34,0.96), rgba(12,32,22,0.96))", color: "#c8f5da" }}>
+                    Expeditions
+                </button>
+            ) : null}
             {farm.mine && view === "outside" ? (
                 <button type="button" onClick={() => setBgOpen(true)} title="Custom farm background" style={{ ...CTRL_PILL, border: "1px solid rgba(201,162,255,0.5)", background: "linear-gradient(180deg, rgba(44,34,64,0.96), rgba(28,22,42,0.96))", color: "#d9c9ff" }}>
                     <span style={{ fontSize: 15 }} aria-hidden="true">🎨</span>Backdrop
@@ -1491,7 +1497,7 @@ export default function FarmClient({ initial, viewingAlias }) {
                     .map(([v, ico, label]) => {
                     // Garden tab badge = crops READY TO HARVEST. Pet-view tabs badge = pets you can still pet today.
                     const attn = v === "garden" && farm.mine ? (garden?.readyCount || 0) : 0;
-                    const petAttn = v !== "garden" && farm.mine && liveNudge > 0 ? pets.filter((p, i) => petView(i) === v && !p.petted && !standSeatedIds.has(p.id)).length : 0;
+                    const petAttn = 0;
                     const badge = v === "art" ? artPending : (attn || petAttn);
                     return (
                         <button key={v} type="button" aria-label={label} title={label} className={`${view === v ? "on" : ""}${badge ? " has-attn" : ""}`} onClick={() => { setView(v); if (v === "garden") setDecoEditing(false); }}>
@@ -1505,7 +1511,9 @@ export default function FarmClient({ initial, viewingAlias }) {
             </div>
 
             {farm.mine && liveNudge > 0 && (view === "outside" || view === "inside" || view === "aquarium") ? (
-                <div className="farm-petnudge">🐾 <b>{liveNudge}</b> free {liveNudge === 1 ? "petting" : "pettings"} left today — tap your pets for XP &amp; gold!</div>
+                <button type="button" className="farm-petnudge" onClick={() => setTripsOpen(true)} style={{ border: "none", cursor: "pointer", display: "block", width: "100%" }}>
+                    <b>{liveNudge}</b> {liveNudge === 1 ? "expedition is" : "expeditions are"} back. Tap to collect.
+                </button>
             ) : null}
 
             {/* ART — gifts waiting on you, people asking for your work, and the one-time share picker. */}
@@ -1670,7 +1678,7 @@ export default function FarmClient({ initial, viewingAlias }) {
                             // The fallback is its HOME, not a hardcoded patch of grass: y 82 is the ground
                             // line, and in the tank that is the sand a fish should never be lying on.
                             const p = pos[i] || { x: homeX(i), y: homeY(i), flip: false, dur: 2, moving: false, hopMs: 500 };
-                            const canTap = farm.canPet && !pet.petted && !pet.maxed;
+                            const canTap = false; // petting retired: a tap only inspects
                             return (
                                 <button
                                     key={pet.id}
@@ -1814,17 +1822,10 @@ export default function FarmClient({ initial, viewingAlias }) {
                         <ConsumableShelf feature="farm" title="In your shed" onUsed={refreshFarm} />
                         <NeighbourStrip
                             neighbours={farm.neighbours}
-                            ratesLeft={farm.rating?.charge?.left ?? 0}
-                            petsLeft={farm.petting?.others?.left ?? 0}
                         />
                     </>
                 ) : null}
 
-                {/* VISITING — their pets first (three charges and no other way to find it), then the rating. */}
-                {!farm.mine && farm.canPet ? (
-                    <VisitPets pets={pets} ownerName={farm.owner.name} petsLeft={farm.petting?.left ?? 0}
-                        petXp={farm.petXp} petGold={farm.petGold} busyKey={busy} onPet={petIt} />
-                ) : null}
                 {!farm.mine && farm.rating ? (
                     <FarmRatingBar rating={farm.rating} ownerName={farm.owner.name} mine={farm.mine} busy={rateBusy} burst={rateBurst} note={rateNote} onRate={rateFarmAt} />
                 ) : null}
@@ -1841,8 +1842,6 @@ export default function FarmClient({ initial, viewingAlias }) {
                         {farm.neighbours?.length ? (
                             <NeighbourStrip
                                 neighbours={farm.neighbours}
-                                ratesLeft={farm.rating?.charge?.left ?? 0}
-                                petsLeft={farm.petting?.others?.left ?? 0}
                                 hideAlias={farm.owner?.alias || null}
                             />
                         ) : null}
@@ -2017,6 +2016,12 @@ export default function FarmClient({ initial, viewingAlias }) {
             {harvestToast ? <HarvestToast toast={harvestToast} onClose={() => setHarvestToast(null)} /> : null}
 
             {harvestRecap ? <HarvestRecap recap={harvestRecap} onClose={() => setHarvestRecap(null)} /> : null}
+            {tripsOpen ? (
+                <PetExpeditions onClose={() => setTripsOpen(false)} onWallet={(g) => {
+                    setFarm((f) => (f?.wallet ? { ...f, wallet: { ...f.wallet, gold: Number(g) } } : f));
+                    try { window.dispatchEvent(new Event("wolfden-hud-refresh")); } catch { /* ok */ }
+                }} />
+            ) : null}
             {boardOpen ? (
                 <FarmBoard onClose={() => setBoardOpen(false)} onWallet={(g) => {
                     setFarm((f) => (f?.wallet ? { ...f, wallet: { ...f.wallet, gold: Number(g) } } : f));
@@ -2766,7 +2771,6 @@ function QuickPanel({ farm, garden, busy, petBusy, onHarvestAll, onPlantAll, onF
     // The panel opened as a FEEDING list, and feeding costs a treat — so with an empty bag every row read "no
     // treats" and the sheet was a wall of things you could not do. Petting costs nothing, pays XP and gold,
     // and is the daily chore this panel exists to gather up; leaving it out was the one real omission.
-    const petsLeft = farm?.mine ? Number(farm?.petting?.left) || 0 : 0;
     // Why a press did nothing, said where the press was. See feedPetNow.
     const [feedNote, setFeedNote] = useState(null);
     const feed = async (id) => {
@@ -2815,7 +2819,7 @@ function QuickPanel({ farm, garden, busy, petBusy, onHarvestAll, onPlantAll, onF
                     </>
                 ) : null}
 
-                <span className="qp-sec">Your pets · {petsLeft} petting{petsLeft === 1 ? "" : "s"} left · {treats} treat{treats === 1 ? "" : "s"}</span>
+                <span className="qp-sec">Your pets · {treats} treat{treats === 1 ? "" : "s"}</span>
                 {/* Luke: "ensure to call out that feeding equipped pet gives stand pets the exp too."
                     It is true of every pet-XP source and it is invisible in every one of them — the result
                     that comes back names the featured pet, and the three on the stand are credited silently.
@@ -2833,8 +2837,6 @@ function QuickPanel({ farm, garden, busy, petBusy, onHarvestAll, onPlantAll, onF
                         // A maxed pet can still be PETTED — the gold and the player XP are paid whatever its
                         // level is, and only the pet's own XP has nowhere to go. So the two buttons disable on
                         // different rules, which is why the row stopped being one button.
-                        const canPetThis = farm.canPet && farm.mine && !x.petted && petsLeft > 0;
-                        const petting = petBusy === x.id;
                         return (
                             <div key={x.id} className={`qp-pet${full ? " is-full" : ""}`}>
                                 <span className="qp-pet-art">
@@ -2848,10 +2850,6 @@ function QuickPanel({ farm, garden, busy, petBusy, onHarvestAll, onPlantAll, onF
                                     <em>level {x.level || 1}{full ? " · maxed" : ` · ${Math.round(x.into || 0)}/${Math.round(x.span || 0)} xp`}</em>
                                 </span>
                                 <span className="qp-pet-acts">
-                                    <button type="button" className="qp-act is-pet" disabled={!canPetThis || petting}
-                                        onClick={() => onPet(x)}>
-                                        {petting ? "…" : x.petted ? "petted" : "Pet"}
-                                    </button>
                                     <button type="button" className="qp-act is-feed" disabled={busy === `feed-${x.id}` || full || !treats}
                                         onClick={() => feed(x.id)}>
                                         {/* Luke: "it should just be a feed all button instead of feed." It always
@@ -2934,7 +2932,7 @@ function GardenPanel({ garden, busy, onBuyFertilizer, onUpgrade, onOpenPack }) {
                         <button key={s.id} type="button" onClick={() => setSeedInfo(s)} title={`${s.name} — tap for details`} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 9px", borderRadius: 999, border: `1px solid ${(RARITY_RING[s.rarity] || "rgba(255,255,255,0.18)")}66`, background: "rgba(255,255,255,0.05)", color: "inherit", fontSize: 12, fontWeight: 700, cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
                             <span style={{ fontSize: 15 }}>{s.emoji}</span>{s.name}<span className="muted" style={{ fontWeight: 400 }}>×{s.count}</span>
                         </button>
-                    )) : <span className="muted" style={{ fontSize: 12 }}>none yet — open a seed pack below, or earn seeds from harvests, petting &amp; the other games (boss, sailing, chests…).</span>}
+                    )) : <span className="muted" style={{ fontSize: 12 }}>none yet — open a seed pack below, or earn seeds from harvests, expeditions &amp; the other games (boss, sailing, chests…).</span>}
                 </div>
             </div>
 
@@ -3004,7 +3002,7 @@ function GardenPanel({ garden, busy, onBuyFertilizer, onUpgrade, onOpenPack }) {
             <section style={{ marginTop: 16, borderRadius: 14, border: "1px solid rgba(120,200,120,0.4)", background: "linear-gradient(180deg, rgba(90,180,90,0.1), transparent 42%)", padding: "12px 12px 14px" }}>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(120,200,120,0.16)", border: "1px solid rgba(120,200,120,0.5)", color: "#9fe4a0", fontSize: "0.68rem", fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", marginBottom: 8 }}>🌾 Farmstead</div>
                 <h3 className="sail-upg-h" style={{ margin: "0 0 2px" }}>Upgrade your farm</h3>
-                <p className="muted" style={{ margin: "0 0 12px", fontSize: "0.8rem" }}>Spend gold to grow faster, find more seeds, raise the petting cap, and pull better loot from every harvest.</p>
+                <p className="muted" style={{ margin: "0 0 12px", fontSize: "0.8rem" }}>Spend gold to grow faster, find more seeds, and pull better loot from every harvest.</p>
                 <div className="sail-upgrades is-farm">
                     {g.upgrades.map((u) => {
                         const affordable = u.cost != null && g.gold >= u.cost;
@@ -3641,47 +3639,6 @@ function PetInspect({ pet, mine = true, ownerName, canPet, petXp, petGold, petti
                         </div>
                     ) : null}
 
-                    {/* Pet action (own farm only) — shared daily budget, rechargeable for gold.
-                        A Lv5 pet is skipped entirely: petting it spent one of your daily charges to teach it
-                        nothing, and the treats below would have been destroyed for the same nothing. */}
-                    {canPet && pet.maxed ? (
-                        <div style={{ marginTop: 8, textAlign: "center", padding: "10px 8px", borderRadius: 10,
-                            background: "rgba(255,215,94,0.08)", border: "1px solid rgba(255,215,94,0.35)", color: "#ffd75e", fontWeight: 700 }}>
-                            Max level — save your pettings and treats for another pet
-                        </div>
-                    ) : null}
-                    {canPet && !pet.maxed ? (
-                        <div style={{ marginTop: 4 }}>
-                            {pet.petted ? (
-                                <div style={{ textAlign: "center", padding: "8px 0 2px", color: "#ff9ec2", fontWeight: 600 }}>{mine ? "❤️ Petted today — come back tomorrow" : "❤️ You petted this pet — spread the love!"}</div>
-                            ) : petting && petting.left <= 0 ? (
-                                <div>
-                                    {/* LOCKED — deliberately reads as "you can't pet" so a stray tap is never mistaken for a free
-                                        petting. The recharge below is styled as an obvious GOLD purchase, not the pink Pet button. */}
-                                    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 12px", borderRadius: 10, background: "rgba(255,255,255,0.05)", border: "1px dashed rgba(255,255,255,0.22)", color: "#c7ccd1", fontWeight: 800, fontSize: 13 }}>
-                                        🔒 Out of {mine ? "free pettings" : "visits"} today
-                                    </div>
-                                    {wallet && wallet.gold >= petting.rechargeCost ? (
-                                        <button type="button" onClick={onRecharge} disabled={busy} style={{ width: "100%", marginTop: 8, padding: "11px 12px", fontWeight: 900, background: "linear-gradient(180deg,#ffe488,#f3b23a)", color: "#3a2c08", border: "none", borderRadius: 10, cursor: busy ? "default" : "pointer", boxShadow: "0 3px 0 #b57f22", opacity: busy ? 0.7 : 1 }}>
-                                            {busyKey === "recharge" ? "Recharging…" : `Buy ${petting.rechargeAmount} more pettings · ${petting.rechargeCost.toLocaleString()}g`}
-                                        </button>
-                                    ) : (
-                                        <div style={{ marginTop: 8 }}>
-                                            <CoinCta price={petting.rechargeCost} have={wallet?.gold || 0} label={`coins for ${petting.rechargeAmount} more`} />
-                                        </div>
-                                    )}
-                                </div>
-                            ) : (
-                                <>
-                                    <button type="button" onClick={onPet} disabled={busy} style={{ width: "100%", padding: "10px 12px", fontWeight: 700, background: "#e0559a", color: "#fff", border: "none", borderRadius: 10, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 }}>
-                                        {busyKey === pet.id ? "Petting…" : mine ? `❤️ Pet ${pet.name} (+${petXp} XP, +${petGold}g)` : `❤️ Pet ${pet.name} — +${petXp} XP for them, +${petGold}g for you`}
-                                    </button>
-                                    {petting ? <div className="muted" style={{ fontSize: 11, textAlign: "center", marginTop: 4 }}>{petting.left} of {petting.allowance} pettings {mine ? "for your own pets" : "for visiting others' pets"} today</div> : null}
-                                </>
-                            )}
-                        </div>
-                    ) : null}
-
                     {/* Feed a treat you own */}
                     {canPet && !pet.maxed && treats.length ? (
                         <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,0.1)", paddingTop: 10 }}>
@@ -3798,7 +3755,7 @@ const SearchIcon = () => (
 // This is the fix, and it is the first thing under the pasture: what you have left today, and WHO to spend it
 // on — un-rated farms first, with a tick on the ones already done. The whole point is that it answers "who
 // haven't I visited yet" without a search box, a tap, or knowing anyone's @name.
-function NeighbourStrip({ neighbours, ratesLeft, petsLeft, hideAlias = null }) {
+function NeighbourStrip({ neighbours, hideAlias = null }) {
     // ── AND ANYONE ELSE ── the eight faces answer "who owes me a visit", which is the right question most
     // days and the wrong one the day you want to go and look at a particular person's farm. There WAS a way:
     // a search box, inside the collapsed rating summary, under the standings. Nobody found it. It is here now,
@@ -3848,44 +3805,21 @@ function NeighbourStrip({ neighbours, ratesLeft, petsLeft, hideAlias = null }) {
     // sideways scroll nobody performs" — was right about a strip with no ORDER to it. Nobody was ever going to
     // browse ninety-five people alphabetically in either shape. What makes this one work is that the four it
     // shows are the four worth tapping, and anybody else is one search away.
+    // Petting and rating are retired, so nobody "owes" a visit any more: friends first, then whoever is around.
     const ranked = useMemo(() => {
-        const rank = (m) => (m.cameBy && !m.ratedToday ? 0 : m.cameBy ? 1 : 2);
+        const rank = (m) => (m.friend ? 0 : 1);
         return [...roster].sort((a, b) => rank(a) - rank(b));
     }, [roster]);
     const shown = term
         ? ranked.filter((m) => `${m.name || ""} ${m.alias || ""}`.toLowerCase().includes(term))
         : ranked;
     if (!neighbours?.length) return null;
-    const togo = neighbours.filter((n) => !n.ratedToday);
-    const spent = ratesLeft <= 0 && petsLeft <= 0;
-    // Who came to YOU and has not been paid back yet. This is the line worth leading with when it applies —
-    // "someone was here" is a far better reason to tap than "here are some farms".
-    const owed = neighbours.filter((n) => n.cameBy && !n.ratedToday);
-    // ⚠️ SOMEBODY PAID BACK IS STILL SOMEBODY WHO WAS HERE. They keep their place in the list, marked as
-    // rated, rather than vanishing the moment you tap them — a row that shrinks under your thumb as you work
-    // down it reads as people disappearing. `ranked` sorts the unpaid ahead of them; neither is dropped.
     return (
         <section className="card farm-neigh">
             <div className="farm-neigh-head">
-                <strong>Visit the neighbours</strong>
-                {spent ? (
-                    <span className="farm-neigh-done">All spent today — nice one</span>
-                ) : (
-                    <span className="farm-neigh-left">
-                        {ratesLeft > 0 ? <b>{ratesLeft} rating{ratesLeft === 1 ? "" : "s"}</b> : <s>ratings</s>}
-                        <em>·</em>
-                        {petsLeft > 0 ? <b>{petsLeft} petting{petsLeft === 1 ? "" : "s"}</b> : <s>pettings</s>}
-                        <em>left</em>
-                    </span>
-                )}
+                <strong>Visit a farm</strong>
             </div>
-            <p className="farm-neigh-sub">
-                {!togo.length
-                    ? "You have been round everyone today. They re-arm at midnight."
-                    : owed.length
-                        ? <><b style={{ color: "#ffd75e" }}>{owed.length === 1 ? `${owed[0].name} came by` : `${owed.length} of these came by`}</b> this week — pay it back.</>
-                        : "Their pets gain the XP and their farm gains the vote — and both pay you back."}
-            </p>
+            <p className="farm-neigh-sub">Go and look around anybody&rsquo;s farm. No budget and nothing to tick off.</p>
             {/* FILTERS what is already here rather than fetching what you typed. */}
             <label className="farm-find">
                 <SearchIcon />
@@ -3901,12 +3835,11 @@ function NeighbourStrip({ neighbours, ratesLeft, petsLeft, hideAlias = null }) {
                 <div className="farm-neigh-strip" aria-label="Farms to visit">
                     {shown.map((n) => {
                         const avatar = n.spriteUrl || n.avatarUrl;
-                        const came = n.cameBy && !term;
                         return (
                             <a key={n.id}
-                                className={`farm-neigh-chip is-strip${n.ratedToday ? " is-done" : ""}${came && !n.ratedToday ? " is-owed" : ""}`}
+                                className="farm-neigh-chip is-strip"
                                 href={`/marketplace/farm?u=${encodeURIComponent(n.alias)}`}
-                                title={n.ratedToday ? `${n.name} — rated today` : n.cameBy ? `${n.name} came by — pay it back` : `Visit ${n.name}'s farm`}>
+                                title={`Visit ${n.name}'s farm`}>
                                 <span className="farm-neigh-face">
                                     {avatar ? (
                                         // eslint-disable-next-line @next/next/no-img-element
@@ -3914,7 +3847,7 @@ function NeighbourStrip({ neighbours, ratesLeft, petsLeft, hideAlias = null }) {
                                     ) : <span aria-hidden="true" className="farm-neigh-noface" />}
                                 </span>
                                 <b>{n.name}</b>
-                                <em>{n.ratedToday ? "rated today" : n.cameBy ? "came by" : n.decoCount ? `${n.decoCount} placed` : "say hi"}</em>
+                                <em>{n.friend ? "friend" : n.decoCount ? `${n.decoCount} placed` : "say hi"}</em>
                             </a>
                         );
                     })}
@@ -3928,50 +3861,3 @@ function NeighbourStrip({ neighbours, ratesLeft, petsLeft, hideAlias = null }) {
         </section>
     );
 }
-
-// ── VISITING SOMEBODY ────────────────────────────────────────────────────────────────────────────────────────
-// The other half of the same problem. You land on a friend's farm holding three pettings you probably do not
-// know you have, and the only way to spend one is to notice a small animal somewhere in the pasture art, tap
-// it, and find the button inside the panel that opens. Nothing counted them, nothing named them, and a pet
-// standing behind the barn was a petting nobody ever gave.
-//
-// Their whole menagerie, as buttons, at the top of the screen. Tap a face, that pet gains the XP and you get
-// paid — no hunting in the scene, and the number you have left is the loudest thing on the card.
-function VisitPets({ pets = [], ownerName, petsLeft = 0, petXp = 30, petGold = 8, busyKey, onPet }) {
-    if (!pets.length) return null;
-    const spent = petsLeft <= 0;
-    return (
-        <section className="card farm-neigh is-visit">
-            <div className="farm-neigh-head">
-                <strong>Say hello to {ownerName}&rsquo;s companions</strong>
-                {spent
-                    ? <span className="farm-neigh-done is-out">None left today</span>
-                    : <span className="farm-neigh-left"><b>{petsLeft}</b><em>petting{petsLeft === 1 ? "" : "s"} left</em></span>}
-            </div>
-            <p className="farm-neigh-sub">
-                {spent
-                    ? "Your three re-arm at midnight — the ratings are separate, so you may still have one of those."
-                    : <>+{petXp} pet XP for theirs, +{petGold} gold and XP for you. Costs them nothing.</>}
-            </p>
-            <div className="farm-neigh-row">
-                {pets.map((p) => (
-                    <button key={p.id} type="button"
-                        className={`farm-neigh-chip is-pet${p.maxed ? " is-done" : ""}`}
-                        disabled={p.maxed || spent || Boolean(busyKey)}
-                        onClick={() => onPet(p)}
-                        title={p.maxed ? `${p.name} is fully grown` : `Pet ${p.name}`}>
-                        <span className="farm-neigh-face">
-                            {p.spriteUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={p.spriteUrl} alt="" style={{ transform: p.flip ? "scaleX(-1)" : "none" }} />
-                            ) : <span aria-hidden="true">🐾</span>}
-                        </span>
-                        <b>{p.name}</b>
-                        <em>{p.maxed ? "fully grown" : busyKey === p.id ? "…" : `Lv${p.level} · pet`}</em>
-                    </button>
-                ))}
-            </div>
-        </section>
-    );
-}
-

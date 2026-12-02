@@ -111,7 +111,7 @@ export default function PettingStand({ stand, mine, pets = [], busy, onSeat, onC
                 </div>
 
                 <div className="ps-foot">
-                    <span className="ps-chip ps-chip-x">×{stand?.petMult || 2} petting XP</span>
+                    <span className="ps-chip ps-chip-x">+1 expedition slot</span>
                     <span className="ps-chip">Earns as if equipped</span>
                     {/* ── THE WAY BACK TO THE ORDINARY TOOLS ───────────────────────────────────────────────
                         This panel REPLACES the decoration inspector for the stand, which quietly took away

@@ -323,7 +323,7 @@ export async function getTownArt() {
 const EVENT_STATUS = {
     daily_spin: "🎡 spinning the wheel",
     harvest_crop: "🌾 tending the farm", fertilize_crop: "🌾 tending the farm", place_deco: "🌾 decorating the farm",
-    pet_farm: "🐾 petting pets", pet_other: "🐾 visiting a farm", feed_other: "🐾 feeding pets", loot_pig: "🐷 chasing the loot pig",
+    pet_farm: "🐾 petting pets", pet_other: "🐾 visiting a farm", expedition_send: "🐾 sending pets on expeditions", expedition_claim: "🐾 collecting an expedition", feed_other: "🐾 feeding pets", loot_pig: "🐷 chasing the loot pig",
     trade: "🤝 trading", bounty_post: "🎯 posting a bounty", bounty_win: "🎯 claiming a bounty",
     buy_consumable: "🛒 shopping", use_consumable: "🧪 using an item", buy_pet: "🐾 adopting a pet",
     // An event with no path beats a path with no event, and these were falling all the way through to the
@@ -392,7 +392,7 @@ function homeSlot(id) {
 // Which plaza building an activity gravitates toward, so members cluster where they're actually "doing it"
 // (boss fighters by the Arena, farmers by the Barn, …). Falls back to a spread home slot when unknown.
 const EVENT_BUILDING = {
-    harvest_crop: "farm", fertilize_crop: "farm", place_deco: "farm", pet_farm: "farm", pet_other: "farm", feed_other: "farm", loot_pig: "farm",
+    harvest_crop: "farm", fertilize_crop: "farm", place_deco: "farm", pet_farm: "farm", pet_other: "farm", expedition_send: "farm", expedition_claim: "farm", feed_other: "farm", loot_pig: "farm",
     buy_consumable: "shop", use_consumable: "shop", buy_pet: "shop", trade: "tavern",
 };
 const PATH_BUILDING = [

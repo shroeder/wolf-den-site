@@ -47,14 +47,16 @@ export const QUEST_TEMPLATES = [
     // ── Farm quests (gated: only appear for members who can access the Farm — see eligibleTemplates) ──
     { key: "harvest_crop", label: "Harvest a crop from your farm", metric: "harvest_crop", target: 1, gold: 150, area: "/marketplace/farm", cta: "Tend your farm", gate: "farm" },
     { key: "plant_seed", label: "Plant a seed", metric: "plant_seed", target: 1, gold: 90, area: "/marketplace/farm", cta: "Plant a crop", gate: "farm" },
-    { key: "pet_a_pet", label: "Pet a pet on the farm", metric: "pet_animal", target: 1, gold: 100, area: "/marketplace/farm", cta: "Visit the farm", gate: "farm" },
-    { key: "pet_three", label: "Pet 3 pets today", metric: "pet_animal", target: 3, gold: 190, area: "/marketplace/farm", cta: "Visit the farm", gate: "farm" },
+    // Petting retired 2026-12-02 for Pet Expeditions (pet-expeditions.js). Same keys, same gold.
+    { key: "pet_a_pet", label: "Send a pet on an expedition", metric: "expedition_send", target: 1, gold: 100, area: "/marketplace/pets", cta: "Open your pets", gate: "farm" },
+    { key: "pet_three", label: "Collect 3 expeditions", metric: "expedition_claim", target: 3, gold: 190, area: "/marketplace/pets", cta: "Open your pets", gate: "farm" },
     { key: "fertilize_crop", label: "Fertilize a growing crop", metric: "fertilize_crop", target: 1, gold: 110, area: "/marketplace/farm", cta: "Tend your farm", gate: "farm" },
     { key: "harvest_rare", label: "Harvest an epic-or-better crop", metric: "harvest_rare", target: 1, gold: 190, area: "/marketplace/farm", cta: "Tend your farm", gate: "farm" },
     { key: "feed_treat", label: "Feed a pet a treat", metric: "feed_pet", target: 1, gold: 120, area: "/marketplace/farm", cta: "Visit the farm", gate: "farm" },
     { key: "place_deco", label: "Place a decoration on your farm", metric: "place_deco", target: 1, gold: 120, area: "/marketplace/farm", cta: "Decorate your farm", gate: "farm" },
     { key: "arrange_deco", label: "Move or resize a decoration", metric: "arrange_deco", target: 1, gold: 90, area: "/marketplace/farm", cta: "Decorate your farm", gate: "farm" },
-    { key: "rate_friend", label: "Rate a friend's farm", metric: "farm_rate", target: 1, gold: 110, area: "/marketplace/farm", cta: "Visit a friend's farm", gate: "farm" },
+    // Was "Rate a friend's farm". Rating is retired; borrowing a friend's pet is the social half of expeditions.
+    { key: "rate_friend", label: "Take a friend's pet on an expedition", metric: "expedition_borrow", target: 1, gold: 110, area: "/marketplace/pets", cta: "Open your pets", gate: "farm" },
     // ── Kitchen ──────────────────────────────────────────────────────────────────────────────────────────
     // The daily pool was boss- and chest-heavy: the same handful of fights every day regardless of what the
     // member actually plays. These send you to the systems that shipped after the pool was written.

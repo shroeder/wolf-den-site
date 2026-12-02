@@ -53,7 +53,7 @@ export const ACTS = [
         quests: [
             { key: "a1_kill", title: "Walk into the Grove", desc: "Kill twenty wanderers.", event: "swarm_kill", need: 20, perk: { slot: "collar", pct: 2 } },
             { key: "a1_equip", title: "Wear what drops", desc: "Equip a piece of gear.", event: "equip", need: 1, perk: { slot: "collar", pct: 2 } },
-            { key: "a1_pet", title: "Keep company", desc: "Pet a companion five times.", event: "pet_farm", need: 5, perk: { slot: "collar", pct: 3 } },
+            { key: "a1_pet", title: "Keep company", desc: "Send a pet on three expeditions.", event: "expedition_send", need: 3, perk: { slot: "collar", pct: 3 } },
             { key: "a1_chest", title: "Open what you earn", desc: "Open three chests.", event: "open_chest", need: 3, perk: { slot: "collar", pct: 3 } },
         ],
     },
@@ -75,7 +75,7 @@ export const ACTS = [
             { key: "a3_plant", title: "Put something in the ground", desc: "Plant six seeds.", event: "plant_seed", need: 6, perk: { slot: "hoe", pct: 2 } },
             { key: "a3_harvest", title: "Come back for it", desc: "Harvest six crops.", event: "harvest_crop", need: 6, perk: { slot: "hoe", pct: 3 } },
             { key: "a3_cook", title: "Turn it into a meal", desc: "Cook three dishes.", event: "cooked", need: 3, perk: { slot: "knife", pct: 3 } },
-            { key: "a3_feed", title: "Feed somebody else", desc: "Pet ten companions on other farms.", event: "pet_other", need: 10, perk: { slot: "knife", pct: 3 } },
+            { key: "a3_feed", title: "Walk somebody else's", desc: "Take three friends' pets on expeditions.", event: "expedition_borrow", need: 3, perk: { slot: "knife", pct: 3 } },
         ],
     },
     {
