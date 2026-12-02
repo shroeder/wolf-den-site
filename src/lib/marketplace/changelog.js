@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "pet-expeditions",
+        date: "2026-12-02",
+        tag: "new",
+        title: "Pet Expeditions, and no more daily petting",
+        blurb: "Petting your pets and rating farms every day are gone. In their place, every pet you own can go on an expedition. Tap Expeditions on your pets page or your farm, pick a place and a length (2, 8 or 24 hours), and send a pet. The Far Fields bring back crops and the odd seed, Driftwood Coast brings back fish for the kitchen, and the Old Workings bring back forge parts. Every trip also pays gold and pet XP, and the longer ones can find a chest. Rarer and higher-level pets bring back more, and a pet that's at home in a place brings back half again, so it's worth matching pets to places. Trips wait for you when they finish, so there's nothing to miss. You get three slots. A Petting Stand on your farm adds a fourth, and The Open Gate now adds one more. You can also borrow another member's equipped pet for a trip. Their pet earns XP, they get a cut of the gold, and you keep the loot. The quests, farm bounties, story steps and the petting badge that used to need petting or rating now count expeditions, and badges you've already earned stay yours. The Broody Hen's seed perk and the Spring Lamb's XP-share perk now work on expeditions. If you bought Pet Whisperer levels, or had Pettin' Whistles or Kindness Tokens in your bag, you've been refunded what they cost in gold. Visiting other people's farms is still there, just with no chores attached.",
+        href: "/marketplace/pets",
+    },
+    {
         key: "farm-orders-and-crossbreeding",
         date: "2026-12-02",
         tag: "new",
