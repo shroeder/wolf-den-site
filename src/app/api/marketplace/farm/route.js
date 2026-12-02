@@ -7,7 +7,8 @@ import { buyDecoration, placeDecoration, moveDecoration, transformDecoration, re
 import { startCustomDeco, refineCustomDeco, finalizeCustomDeco, getCustomState, saveDraftNote, suggestDecoDescription } from "@/lib/marketplace/custom-deco.js";
 import { setStandPet, clearStandPet } from "@/lib/marketplace/petting-stand.js";
 import { getFarmBgState, startFarmBg, finalizeFarmBg, discardFarmBgDraft, equipFarmBg, unequipFarmBg, deleteFarmBg } from "@/lib/marketplace/farm-bg.js";
-import { plantSeed, harvestPlot, harvestAll, plantAll, fertilizeAll, buyFertilizer, applyFertilizer, buyUpgrade, movePlot, applyRainBoost, getGarden } from "@/lib/marketplace/farm-crops.js";
+import { plantSeed, harvestPlot, harvestAll, plantAll, fertilizeAll, buyFertilizer, applyFertilizer, buyUpgrade, movePlot, applyRainBoost, getGarden, getAlmanac } from "@/lib/marketplace/farm-crops.js";
+import { getFarmOrders, deliverFarmOrder } from "@/lib/marketplace/farm-orders.js";
 import { upgradePlotTrack } from "@/lib/marketplace/farm-plot-upgrades.js";
 import { resolveEncounter, maybeStartEncounter } from "@/lib/marketplace/farm-encounters.js";
 import { isOwner } from "@/lib/marketplace/owner.js";
@@ -27,6 +28,11 @@ export async function GET(request) {
             const buyer = await getAuthenticatedBuyer().catch(() => null);
             if (!buyer) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
             const params = new URL(request.url).searchParams;
+            // The Town Orders board and the Seed Almanac, read together when that panel opens.
+            if (params.get("board")) {
+                const [orders, almanac] = await Promise.all([getFarmOrders(buyer.id), getAlmanac(buyer.id)]);
+                return NextResponse.json({ ...(orders || {}), almanac }, { headers: { "Cache-Control": "no-store" } });
+            }
             if (params.get("list")) {
                 const members = await farmDirectory(buyer.id, { q: params.get("q") || "" });
                 return NextResponse.json({ members }, { headers: { "Cache-Control": "no-store" } });
@@ -97,6 +103,7 @@ export async function POST(request) {
             // fertilizeAll already existed and was reachable only by burning a Bumper Fertilizer Haul, so
             // the cheapest thing a member could want — "do that to all of them" — was locked behind an item.
             else if (b?.action === "harvest_all") res = await harvestAll(buyer.id);
+            else if (b?.action === "order_deliver") res = await deliverFarmOrder(buyer.id, Number(b?.slot));
             else if (b?.action === "plant_all") res = await plantAll(buyer.id, String(b?.seedId || ""));
             else if (b?.action === "fertilizer_all") res = await fertilizeAll(buyer.id);
             else if (b?.action === "farm_upgrade") res = await buyUpgrade(buyer.id, String(b?.key || ""));

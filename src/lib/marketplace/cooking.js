@@ -9,7 +9,7 @@ import { grantConsumable, CONSUMABLES, dishPetXp } from "@/lib/marketplace/consu
 import { RECIPES, MASTER_RECIPES, FULL_BOOK, recipeById, recipeBookFor } from "@/lib/marketplace/cooking-recipes.js";
 import { grantEventBadge } from "@/lib/marketplace/badges.js";
 import { isOwner } from "@/lib/marketplace/owner.js";
-import { SEEDS } from "@/lib/marketplace/farm-crops.js";
+import { SEEDS, ALL_CROPS } from "@/lib/marketplace/farm-crops.js";
 import { FISH, fishById } from "@/lib/marketplace/fishing.js";
 import { COOK_ODDS_KEYS, collectibleById, petCookPassive, petPassiveLevelMult } from "@/lib/marketplace/collectibles.js";
 import { petLevelForXp } from "@/lib/marketplace/pet-level.js";
@@ -766,7 +766,8 @@ export function rollRecipe(known = [], { min = 1, max = 5, strict = false, favou
 // mkt_town_art (`crop_<id>_ripe`), fish from the PNGs on disk — and only the prepped ingredients and the dishes
 // needed drawing. `fallback` is a sprite path too: if a sprite row is ever missing the answer is still a piece
 // of our own art, not whatever glyph the player's phone happens to ship.
-const cropMeta = (ref) => SEEDS[ref] || null;
+// ALL_CROPS, not SEEDS: a crossbred crop in the pantry is a real crop (see HYBRID_SEEDS in farm-crops.js).
+const cropMeta = (ref) => ALL_CROPS[ref] || null;
 // fishById, not FISH.find — a Deep Water species is a real ingredient once its owner has landed it, and
 // failing to resolve one here would break that member's kitchen rather than protect anything. What is
 // gated is CATCHING them; naming one already sitting in your pantry is not a leak.

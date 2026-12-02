@@ -454,7 +454,7 @@ export function DecoInspect({ item, mine = false, gold = 0, busy, onBuy, onPicku
 // farm's "Decorate" button. Placing drops the piece into an open spot on the right of the field; drag to move.
 export function DecoManager({ deco, gold = 0, busy, editing, onToggleEdit, onBuy, onPlace, onClose, initialTab = "mine" }) {
     const [tab, setTab] = useState(initialTab);
-    const { owned = [], shop = [], buffs = {}, buffMeta = {}, placedTotal = 0, placedCap = 500 } = deco || {};
+    const { owned = [], shop = [], buffs = {}, buffMeta = {}, bumperPct = 0, placedTotal = 0, placedCap = 500 } = deco || {};
     const activeBuffs = Object.entries(buffs).filter(([, v]) => v > 0);
     const atCap = placedTotal >= placedCap;
     return (
@@ -474,6 +474,14 @@ export function DecoManager({ deco, gold = 0, busy, editing, onToggleEdit, onBuy
                                     <Glyph value={buffMeta[k]?.icon} /> +{v}{buffMeta[k]?.suffix}
                                 </span>
                             ))}
+                            {/* Stats past their caps are not wasted: they add up to a chance at a bumper
+                                harvest, double gold and double crop. */}
+                            {bumperPct > 0 ? (
+                                <span title="Farm stats past their caps add up to a chance at a bumper harvest: double gold and double crop."
+                                    style={{ padding: "2px 9px", borderRadius: 999, background: "rgba(255,215,94,0.14)", border: "1px solid rgba(255,215,94,0.55)", color: "#ffd75e", fontSize: 11.5, fontWeight: 800 }}>
+                                    {bumperPct}% bumper harvest
+                                </span>
+                            ) : null}
                         </div>
                     ) : <p className="muted" style={{ margin: "8px 0 0", fontSize: 11.5 }}>Place epic+ decorations to earn passive farming buffs. 🌱</p>}
                     <div style={{ display: "flex", gap: 6, marginTop: 10 }}>

@@ -27,6 +27,7 @@ import { petPerk, GOLD_PER_POINT } from "@/lib/marketplace/pet-perks";
 import { FORTUNE_SHORT, fortunePct } from "@/lib/marketplace/fortune";
 import { SEED_PACKS } from "@/lib/marketplace/seed-packs";
 import Coin from "@/components/Coin";
+import FarmBoard from "@/components/FarmBoard";
 
 // A pet's OWNED (just-by-having-it) passive bonus, split into { icon, name, desc } so the modal can lay it out
 // as a clean labeled row instead of a run-on sentence. Earner stats explain the real income; combat stats show
@@ -802,6 +803,7 @@ export default function FarmClient({ initial, viewingAlias }) {
     // Which seed to fill every empty plot with — the same picker a single plot uses, asked once.
     const [plantingAll, setPlantingAll] = useState(false);
     const [quickOpen, setQuickOpen] = useState(false);   // the quality-of-life panel
+    const [boardOpen, setBoardOpen] = useState(false);   // Town Orders + Seed Almanac
     const gardenAct = useCallback(async (body, key) => {
         setGardenBusy(key);
         const r = await post(body);
@@ -902,7 +904,7 @@ export default function FarmClient({ initial, viewingAlias }) {
         const r = await gardenAct({ action: "harvest", slot }, `h-${slot}`);
         if (r?.ok) {
             SFX.coin();
-            const harvest = { name: r.name, emoji: r.emoji, gold: r.gold, doubled: r.doubled, xp: r.xp, petFed: r.petFed, newPet: r.newPet, chest: r.chest, bonus: r.bonus, savedSeed: r.savedSeed, savedEmoji: r.savedEmoji, foundSeed: r.foundSeed };
+            const harvest = { name: r.name, emoji: r.emoji, gold: r.gold, doubled: r.doubled, xp: r.xp, petFed: r.petFed, newPet: r.newPet, chest: r.chest, bonus: r.bonus, savedSeed: r.savedSeed, savedEmoji: r.savedEmoji, foundSeed: r.foundSeed, hybrid: r.hybrid };
             // A creature raided this harvest → fight it (the reward toast comes after the fight). Otherwise the
             // normal harvest reward toast.
             if (r.encounter) setEncounter({ ...r.encounter, harvest });
@@ -1008,7 +1010,7 @@ export default function FarmClient({ initial, viewingAlias }) {
             setFarm((f) => ({
                 ...f,
                 placements: r.placements || f.placements,
-                decorations: { owned: r.owned, placements: r.placements, buffs: r.buffs, buffMeta: r.buffMeta, keepout: r.keepout, catalog: r.catalog, placedTotal: r.placedTotal, placedCap: r.placedCap },
+                decorations: { owned: r.owned, placements: r.placements, buffs: r.buffs, buffMeta: r.buffMeta, bumperPct: r.bumperPct, keepout: r.keepout, catalog: r.catalog, placedTotal: r.placedTotal, placedCap: r.placedCap },
                 // Placing or picking up the stand changes whether its panel can open at all — without this the
                 // client keeps the `placed` it was rendered with and the stand is untappable until a reload.
                 stand: r.stand || f.stand,
@@ -1146,7 +1148,7 @@ export default function FarmClient({ initial, viewingAlias }) {
     const customSuggest = useCallback((name) => post({ action: "deco_custom_suggest", name }), [post]);
     const customFinalize = useCallback(async (id, chosenUrl) => {
         const r = await post({ action: "deco_custom_finalize", id, chosenUrl });
-        if (r?.ok && r.catalog) setFarm((f) => ({ ...f, placements: r.placements || f.placements, decorations: { owned: r.owned, placements: r.placements, buffs: r.buffs, buffMeta: r.buffMeta, keepout: r.keepout, catalog: r.catalog, custom: { ...(f.decorations?.custom || {}), draft: null }, placedTotal: r.placedTotal, placedCap: r.placedCap } }));
+        if (r?.ok && r.catalog) setFarm((f) => ({ ...f, placements: r.placements || f.placements, decorations: { owned: r.owned, placements: r.placements, buffs: r.buffs, buffMeta: r.buffMeta, bumperPct: r.bumperPct, keepout: r.keepout, catalog: r.catalog, custom: { ...(f.decorations?.custom || {}), draft: null }, placedTotal: r.placedTotal, placedCap: r.placedCap } }));
         return r;
     }, [post]);
     // "Decorate" opens a bottom DOCK (farm scene stays visible; drag decorations up onto it) rather than a modal.
@@ -1233,6 +1235,11 @@ export default function FarmClient({ initial, viewingAlias }) {
             {farm.mine ? (
                 <button type="button" onClick={() => setQuickOpen(true)} title="Quick actions" style={{ ...CTRL_PILL, border: "1px solid rgba(255,215,110,0.65)", background: "linear-gradient(180deg, rgba(255,215,94,0.96), rgba(243,178,58,0.96))", color: "#241806" }}>
                     <GiLightningTrio size={15} aria-hidden="true" />Quick
+                </button>
+            ) : null}
+            {farm.mine ? (
+                <button type="button" onClick={() => setBoardOpen(true)} title="Town Orders and the Seed Almanac" style={{ ...CTRL_PILL, border: "1px solid rgba(217,178,90,0.6)", background: "linear-gradient(180deg, rgba(52,40,16,0.96), rgba(34,26,10,0.96))", color: "#ffe6a6" }}>
+                    Orders
                 </button>
             ) : null}
             {farm.mine && view === "outside" ? (
@@ -2010,6 +2017,12 @@ export default function FarmClient({ initial, viewingAlias }) {
             {harvestToast ? <HarvestToast toast={harvestToast} onClose={() => setHarvestToast(null)} /> : null}
 
             {harvestRecap ? <HarvestRecap recap={harvestRecap} onClose={() => setHarvestRecap(null)} /> : null}
+            {boardOpen ? (
+                <FarmBoard onClose={() => setBoardOpen(false)} onWallet={(g) => {
+                    setFarm((f) => (f?.wallet ? { ...f, wallet: { ...f.wallet, gold: Number(g) } } : f));
+                    try { window.dispatchEvent(new Event("wolfden-hud-refresh")); } catch { /* ok */ }
+                }} />
+            ) : null}
 
             {encounter ? <EncounterModal encounter={encounter} onResolve={resolveEncounterAt} onClose={() => setEncounter(null)} /> : null}
 
@@ -3492,6 +3505,7 @@ function HarvestToast({ toast, onClose }) {
                         {toast.newPet ? <div style={{ marginTop: 8, padding: 8, borderRadius: 10, background: "rgba(255,210,90,0.16)", border: "1px solid rgba(255,210,90,0.55)", fontWeight: 800, fontSize: 13 }}>🎉 New farm pet unlocked: {toast.newPet.name}!</div> : null}
                         {toast.savedSeed ? <div style={{ marginTop: 8, padding: 8, borderRadius: 10, background: "rgba(120,220,120,0.12)", border: "1px solid rgba(120,220,120,0.45)", fontWeight: 700, fontSize: 13 }}>🌰 Seed saved! {toast.savedEmoji} back in your bag</div> : null}
                         {toast.foundSeed ? <div style={{ marginTop: 8, padding: 8, borderRadius: 10, background: "rgba(143,227,154,0.12)", border: "1px solid rgba(143,227,154,0.45)", fontWeight: 700, fontSize: 13 }}>🌱 Found a {toast.foundSeed.emoji} {toast.foundSeed.name} seed in the harvest!</div> : null}
+                        {toast.hybrid ? <div style={{ marginTop: 8, padding: 8, borderRadius: 10, background: "rgba(255,111,181,0.14)", border: "1px solid rgba(255,111,181,0.55)", fontWeight: 800, fontSize: 13 }}>{toast.hybrid.first ? "New crossbreed! " : "Crossbred! "}A {toast.hybrid.name} seed is in your bag.</div> : null}
                         {/* Gold demoted to a quiet garnish line. */}
                         <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{toast.doubled ? "×2 " : ""}+{(toast.gold || 0).toLocaleString()} <Coin /> sold</div>
                     </>
@@ -3555,6 +3569,9 @@ export function HarvestRecap({ recap, onClose }) {
 
                 {(recap.newPets || []).map((p) => (
                     <div key={p.id} style={{ ...row, textAlign: "center", background: "rgba(255,210,90,0.16)", border: "1px solid rgba(255,210,90,0.55)" }}>🎉 New farm pet unlocked: {p.name}!</div>
+                ))}
+                {(recap.hybrids || []).map((h, i) => (
+                    <div key={`${h.id}-${i}`} style={{ ...row, textAlign: "center", background: "rgba(255,111,181,0.14)", border: "1px solid rgba(255,111,181,0.55)" }}>{h.first ? "New crossbreed: " : "Crossbred: "}{h.name} seed</div>
                 ))}
                 {chests.length ? <div style={{ ...row, textAlign: "center", background: "rgba(140,200,255,0.12)", border: "1px solid rgba(140,200,255,0.45)" }}>🧰 {chests.length} chest{chests.length === 1 ? "" : "es"} found</div> : null}
                 {seeds.length ? <div style={{ ...row, textAlign: "center", background: "rgba(143,227,154,0.12)", border: "1px solid rgba(143,227,154,0.45)" }}>🌱 {seeds.length} seed{seeds.length === 1 ? "" : "s"} back in the bag</div> : null}

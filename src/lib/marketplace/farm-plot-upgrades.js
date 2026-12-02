@@ -23,7 +23,7 @@ export const PLOT_TRACKS = [
     { key: "greenhouse", name: "Greenhouse", emoji: "🌰", max: 5, base: 190, per: 5, unit: "% seed",
         desc: "Chance to keep the planted seed when you harvest." },
     { key: "ward", name: "Warding Totem", emoji: "⚔️", max: 5, base: 220, per: 4, unit: "% raid",
-        desc: "Raises the chance a creature raids this plot at harvest — beat it for bonus loot & chests." },
+        desc: "Raises the chance a creature turns up at this plot when you harvest, bringing bonus loot." },
 ];
 const TRACK_BY_KEY = Object.fromEntries(PLOT_TRACKS.map((t) => [t.key, t]));
 
@@ -55,7 +55,7 @@ export function plotEffects(attrs = {}) {
         lootPromote: 0.03 * lv("loam"),                       // +3%/level loot-tier promote chance
         petXpMult: 1 + 0.2 * lv("nurture"),                   // +20%/level pet XP on harvest
         seedSave: 0.05 * lv("greenhouse"),                    // +5%/level keep-the-seed chance
-        raidChance: 0.03 * lv("ward"),                        // +3%/level harvest-encounter chance
+        raidChance: 0.04 * lv("ward"),                        // +4%/level, as the card has always said (it applied 3)
     };
 }
 

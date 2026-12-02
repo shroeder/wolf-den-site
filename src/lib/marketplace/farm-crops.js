@@ -12,7 +12,7 @@ import { syncEarnedBadges, grantEventBadge } from "@/lib/marketplace/badges.js";
 import { sendWebPush } from "@/lib/push/web-push.js";
 import { grantConsumable } from "@/lib/marketplace/consumables.js";
 import { addChests } from "@/lib/marketplace/chests.js";
-import { farmBonuses } from "@/lib/marketplace/farm-bonus.js";
+import { farmBonuses, bumperChance } from "@/lib/marketplace/farm-bonus.js";
 import { getOwnedSetIds } from "@/lib/marketplace/collection-owned.js";
 import { SEED_PACK_IDS, seedPackById } from "@/lib/marketplace/seed-packs.js";
 import { setFarmGrowBonus, setFarmDoubleHarvest } from "@/lib/marketplace/sets.js";
@@ -73,7 +73,43 @@ export const LOOT_LABEL = { common: "Basic loot", rare: "Better loot", epic: "Go
 // nudge it up from here; kept low so the bonus feels special instead of firing every harvest.
 const HARVEST_BONUS_CHANCE = 0.05;
 
-export const seedById = (id) => SEEDS[id] || null;
+// ── CROSSBRED CROPS ──────────────────────────────────────────────────────────────────────────────────────────
+// Luke wanted farming to have depth past "tap it when it's ready". A hybrid is found by GROWING ITS TWO PARENTS
+// AT ONCE: harvest either parent while the other is planted in another plot, and there is a chance the harvest
+// also gives you the hybrid's seed. So what you plant alongside what is now a decision.
+//
+// Kept OUT of SEEDS on purpose. Five other systems pick seeds with `SEEDS ... filter(rarity === r)` (packs,
+// chests, critters, the pig, the Counter), and a hybrid must never fall out of any of them: the only way to one
+// is breeding it. seedById, plantSeed, grantSeed and the pantry all read ALL_CROPS, so once you HAVE one it
+// plants, grows, harvests, saves and sells like any crop. The grow sprite is borrowed from `art` (a parent);
+// only the ripe sprite is the hybrid's own.
+//
+// Eight are bred from two base crops; four more need a hybrid as one parent, which is the long end of the chase.
+export const HYBRID_SEEDS = {
+    sunroot:      { name: "Sunroot", emoji: "🥕", sprout: "🌱", growMin: 240, sell: 45, xp: 18, rarity: "rare", parents: ["wheat", "carrot"], art: "carrot" },
+    emberberry:   { name: "Emberberry", emoji: "🍓", sprout: "🌱", growMin: 330, sell: 52, xp: 22, rarity: "rare", parents: ["strawberry", "carrot"], art: "strawberry" },
+    berrycorn:    { name: "Berry Corn", emoji: "🌽", sprout: "🌱", growMin: 600, sell: 115, xp: 44, rarity: "epic", parents: ["strawberry", "corn"], art: "corn" },
+    honeygrape:   { name: "Honey Grapes", emoji: "🍇", sprout: "🌿", growMin: 660, sell: 110, xp: 42, rarity: "epic", parents: ["grape", "wheat"], art: "grape" },
+    spudkin:      { name: "Spudkin", emoji: "🎃", sprout: "🌿", growMin: 840, sell: 130, xp: 52, rarity: "epic", parents: ["potato", "pumpkin"], art: "pumpkin" },
+    moonmelon:    { name: "Moonmelon", emoji: "🍈", sprout: "🌿", growMin: 1500, sell: 220, xp: 118, rarity: "legendary", parents: ["pumpkin", "grape"], art: "pumpkin" },
+    sunapple:     { name: "Sun Apple", emoji: "🍎", sprout: "✨", growMin: 1620, sell: 250, xp: 132, rarity: "legendary", parents: ["goldenapple", "corn"], art: "goldenapple" },
+    starberry:    { name: "Starberry", emoji: "⭐", sprout: "✨", growMin: 2400, sell: 480, xp: 290, rarity: "mythic", parents: ["starfruit", "strawberry"], art: "starfruit" },
+    crownroot:    { name: "Crownroot", emoji: "🥔", sprout: "🌿", growMin: 720, sell: 125, xp: 48, rarity: "epic", parents: ["sunroot", "potato"], art: "potato" },
+    prismcorn:    { name: "Prism Corn", emoji: "🌽", sprout: "✨", growMin: 1440, sell: 235, xp: 125, rarity: "legendary", parents: ["berrycorn", "grape"], art: "corn" },
+    lanternfruit: { name: "Lanternfruit", emoji: "🏮", sprout: "✨", growMin: 2400, sell: 500, xp: 300, rarity: "mythic", parents: ["moonmelon", "goldenapple"], art: "goldenapple" },
+    celestine:    { name: "Celestine", emoji: "🌟", sprout: "✨", growMin: 2800, sell: 560, xp: 340, rarity: "mythic", parents: ["starberry", "sunapple"], art: "starfruit" },
+};
+export const ALL_CROPS = { ...SEEDS, ...HYBRID_SEEDS };
+const pairKey = (a, b) => [a, b].sort().join("+");
+const HYBRID_BY_PAIR = Object.fromEntries(Object.entries(HYBRID_SEEDS).map(([id, h]) => [pairKey(h.parents[0], h.parents[1]), id]));
+export const hybridFor = (a, b) => HYBRID_BY_PAIR[pairKey(a, b)] || null;
+// Chance a harvest crossbreeds: 6% with one partner growing, +2% for each extra partner plot, plus Seed Luck
+// (cap 50 gives +5%), never above 20%.
+const CROSS_BASE = 0.06;
+const CROSS_PER_EXTRA = 0.02;
+const CROSS_MAX = 0.2;
+
+export const seedById = (id) => ALL_CROPS[id] || null;
 
 // ── WHAT THE SHEET SAYS IS WHAT THE WALLET GETS ──────────────────────────────────────────────────────────────
 // David B: "it says when you go to plant a crop they sell for a certain amount but when you harvest them you
@@ -429,6 +465,10 @@ export async function getGarden(buyerId) {
     ]);
     const cropSprites = {};
     for (const r of (cropRows || [])) if (r.url) cropSprites[r.art_key] = r.url; // { crop_sprout, crop_<id>_grow, crop_<id>_ripe }
+    // A hybrid grows as its parent does and only ripens into its own art (see HYBRID_SEEDS).
+    for (const [id, h] of Object.entries(HYBRID_SEEDS)) {
+        if (!cropSprites[`crop_${id}_grow`] && cropSprites[`crop_${h.art}_grow`]) cropSprites[`crop_${id}_grow`] = cropSprites[`crop_${h.art}_grow`];
+    }
     // Per-tier bed art: farm_bed = tier 0, farm_bed_t1..t5 = the upgraded beds every 5 plot levels.
     const bedTiers = {};
     for (const r of (bedRows || [])) if (r.url) { const t = r.art_key === "farm_bed" ? 0 : Number(r.art_key.replace("farm_bed_t", "")); if (Number.isFinite(t)) bedTiers[t] = r.url; }
@@ -462,7 +502,7 @@ export async function getGarden(buyerId) {
         });
     }
     const seedBag = (seeds || []).map((s) => { const d = seedById(s.seed_id); return { id: s.seed_id, count: s.count, ...(d || { name: s.seed_id, emoji: "🌱" }), sell: cropPayout(s.seed_id), loot: LOOT_LABEL[d?.rarity] || null }; })
-        .filter((s) => SEEDS[s.id]);
+        .filter((s) => seedById(s.id));
     const upgrades = Object.entries(FARM_UPGRADES).map(([key, def]) => {
         const level = lvl(up, key);
         return { key, name: def.name, emoji: def.emoji, desc: def.desc, level, max: def.max, cost: level >= def.max ? null : upgradeCost(key, level), eff: upgradeEffect(key, level) };
@@ -488,9 +528,32 @@ export async function getGarden(buyerId) {
     };
 }
 
+// ── THE SEED ALMANAC ─────────────────────────────────────────────────────────────────────────────────────────
+// Every crossbred crop, in breeding order: its two parents always (that is the puzzle you are solving), its own
+// name and art only once you have bred it. Read when the panel opens, never on the garden's hot path.
+export async function getAlmanac(buyerId) {
+    if (!buyerId) return null;
+    const [found, art] = await Promise.all([
+        db.query(`SELECT hybrid_id FROM mkt_farm_hybrid WHERE buyer_id = $1`, [buyerId]).catch(() => []),
+        db.query(`SELECT art_key, url FROM mkt_town_art WHERE art_key LIKE 'crop_%_ripe'`).catch(() => []),
+    ]);
+    const have = new Set((found || []).map((r) => r.hybrid_id));
+    const sprite = Object.fromEntries((art || []).map((r) => [String(r.art_key).replace(/^crop_/, "").replace(/_ripe$/, ""), r.url]));
+    const entries = Object.entries(HYBRID_SEEDS).map(([id, h]) => {
+        const known = have.has(id);
+        return {
+            id, found: known, rarity: h.rarity,
+            name: known ? h.name : null, sprite: known ? sprite[id] || null : null,
+            parents: h.parents.map((p) => ({ id: p, name: seedById(p)?.name || p, sprite: sprite[p] || null })),
+            sell: known ? cropPayout(id) : null,
+        };
+    });
+    return { entries, found: have.size, total: entries.length };
+}
+
 // Plant a seed you hold into an empty plot. Grow time is scaled by the Green Thumb upgrade.
 export async function plantSeed(buyerId, slot, seedId) {
-    if (!buyerId || !SEEDS[seedId]) return { ok: false, error: "bad_request" };
+    if (!buyerId || !seedById(seedId)) return { ok: false, error: "bad_request" };
     const buyer = await loadFarmBuyer(buyerId);
     const up = buyer?.farm_upgrades || {};
     if (slot < 0 || slot >= plotCount(up, await equippedPowers(buyerId))) return { ok: false, error: "bad_slot" };
@@ -525,7 +588,7 @@ export async function plantSeed(buyerId, slot, seedId) {
     // Hothouse Glass puts the crop a third of the way in; The Cold Frame skips the wait entirely one time in
     // three; The Long Furrow caps anything at eight hours. Read here because this is the ONE line that decides
     // how long a crop takes, so a power that changes that has nowhere else to be.
-    let growMs = Math.round(SEEDS[seedId].growMin * 60000 * growMultiplier(up) * decoGrow * capGrow * plotGrow * townGrow * petGrow);
+    let growMs = Math.round(seedById(seedId).growMin * 60000 * growMultiplier(up) * decoGrow * capGrow * plotGrow * townGrow * petGrow);
     if (await hasPower(buyerId, "hothouse_glass")) growMs = Math.round(growMs * (2 / 3));
     if (await hasPower(buyerId, "long_furrow")) growMs = Math.min(growMs, 8 * 3600000);
     if (await hasPower(buyerId, "cold_frame") && oneIn(3)) growMs = 0;
@@ -586,7 +649,10 @@ export async function harvestPlot(buyerId, slot) {
     // The Grove's hoe, on the same additive footing as the set bonus and the pet perk.
     const dblChance = setFarmDoubleHarvest(await getOwnedSetIds(buyerId).catch(() => []))
         + petFarm.yield / 100
-        + (await groveToolPct(buyerId, "hoe").catch(() => 0)) / 100;
+        + (await groveToolPct(buyerId, "hoe").catch(() => 0)) / 100
+        // Bumper harvest: farm stats past their caps (see farmBonuses) — the reason a capped farmer's next
+        // decoration still matters.
+        + bumperChance(buffs);
     if (dblChance > 0 && Math.random() < dblChance) { gold *= 2; doubled = true; }
     // ── ASCENSION POWERS ON A HARVEST ────────────────────────────────────────────────────────────────────
     // Bumper Season doubles the FIRST harvest of the day, so it is checked before the roll above can make the
@@ -633,7 +699,10 @@ export async function harvestPlot(buyerId, slot) {
     // tending crops visibly levels your companion (rarer/slower crops feed it much more). Gated by real grow
     // time, so it's steady progress, not a free maxing lever. Capped at the pet's max XP inside addEquippedPetXp.
     let petFed = null;
-    const petXpGain = Math.round(xp * pEff.petXpMult); // Nurturing Bed feeds extra pet XP
+    // Nurturing Bed feeds extra pet XP, and so does the farm's Pet XP stat — which until now only touched
+    // petting, so a decoration promising pet XP did almost nothing on the farm's main action. Half-strength
+    // here (cap 50 → +25%) because the harvest is already the game's biggest pet-XP faucet.
+    const petXpGain = Math.round(xp * pEff.petXpMult * (1 + (buffs?.petXp || 0) / 200));
     if (petXpGain > 0) {
         const pr = await addEquippedPetXp(buyerId, petXpGain).catch(() => null);
         if (pr?.ok) { const pdef = collectibleById(pr.petId); petFed = { petId: pr.petId, name: pdef?.name || "your pet", emoji: pdef?.emoji || "🐾", xp: petXpGain, level: pr.level, leveled: pr.leveled }; }
@@ -653,7 +722,9 @@ export async function harvestPlot(buyerId, slot) {
     let loot = { label: null, chest: null, tier: 0 };
     const bonusChance = HARVEST_BONUS_CHANCE + (buffs?.harvestLuck || 0) / 400 + (charmActive ? 0.05 : 0) + pEff.lootPromote / 2;
     if (Math.random() < bonusChance) {
-        loot = await rollHarvestReward(buyerId, rarity, luckyHarvestLevel(buyer?.farm_upgrades || {}), (charmActive ? 0.2 : 0) + pEff.lootPromote);
+        // Harvest Luck now raises the TIER as well, as rollHarvestReward's comment always said it did — it was
+        // only ever passed into the odds above. Cap 40 → +20% promote, inside the 35% combined ceiling.
+        loot = await rollHarvestReward(buyerId, rarity, luckyHarvestLevel(buyer?.farm_upgrades || {}), (charmActive ? 0.2 : 0) + pEff.lootPromote + (buffs?.harvestLuck || 0) / 200);
     }
     const bonus = loot.label;
     const chest = loot.chest;
@@ -703,12 +774,38 @@ export async function harvestPlot(buyerId, slot) {
     // The farm's own find, if the companion did not already produce one — one seed per harvest, never two
     // toasts for the same event.
     if (!foundSeed) foundSeed = harvestSeed;
+    // ── CROSSBREEDING ────────────────────────────────────────────────────────────────────────────────────
+    // Partners are the plots still planted after this one was cleared. See HYBRID_SEEDS.
+    let hybrid = null;
+    try {
+        const others = await db.query(`SELECT seed_id FROM mkt_farm_plot WHERE buyer_id = $1`, [buyerId]);
+        const byHybrid = new Map();
+        for (const o of others || []) {
+            const h = hybridFor(claimed.seed_id, o.seed_id);
+            if (h) byHybrid.set(h, (byHybrid.get(h) || 0) + 1);
+        }
+        if (byHybrid.size) {
+            const options = [...byHybrid.keys()];
+            const pick = options[Math.floor(Math.random() * options.length)];
+            const partners = byHybrid.get(pick);
+            const chance = Math.min(CROSS_MAX, CROSS_BASE + CROSS_PER_EXTRA * (partners - 1) + (buffs?.seedLuck || 0) / 1000);
+            if (Math.random() < chance) {
+                await grantSeed(buyerId, pick, 1);
+                const first = await db.queryOne(
+                    `INSERT INTO mkt_farm_hybrid (buyer_id, hybrid_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING hybrid_id`,
+                    [buyerId, pick]).catch(() => null);
+                const h = HYBRID_SEEDS[pick];
+                hybrid = { id: pick, name: h.name, rarity: h.rarity, first: Boolean(first) };
+                await trackActivity(buyerId, "crossbreed", { hybridId: pick, first: Boolean(first) }).catch(() => {});
+            }
+        }
+    } catch { hybrid = null; }
     await syncEarnedBadges(buyerId).catch(() => {}); // grant any farming badges just earned
     // A creature might RAID this harvest (chance raised by the plot's Warding Totem + rarer crops) — the client
     // fights it with a timing meter, then calls encounter_resolve for bonus loot. Server parks the pending fight.
     const encounter = await maybeStartEncounter(buyerId, { rarity, wardChance: pEff.raidChance, seedId: claimed.seed_id }).catch(() => null);
     const freshGold = await db.queryOne(`SELECT gold FROM mkt_buyer WHERE id = $1`, [buyerId]).catch(() => null);
-    return { ok: true, slot, name: def?.name || claimed.seed_id, emoji: def?.emoji || "🌾", gold, doubled, xp, petFed, chest, bonus, savedSeed, savedEmoji: savedSeed ? def?.emoji : null, foundSeed, newPet, encounter, goldAfter: freshGold?.gold ?? paid?.gold ?? null, garden: await getGarden(buyerId) };
+    return { ok: true, slot, name: def?.name || claimed.seed_id, emoji: def?.emoji || "🌾", gold, doubled, xp, petFed, chest, bonus, savedSeed, savedEmoji: savedSeed ? def?.emoji : null, foundSeed, hybrid, newPet, encounter, goldAfter: freshGold?.gold ?? paid?.gold ?? null, garden: await getGarden(buyerId) };
 }
 
 // Buy a fertilizer (gold sink). Fertilizer is applied to a specific growing crop to cut its remaining time.
@@ -799,6 +896,7 @@ export async function harvestAll(buyerId) {
     const seeds = [];
     const encounters = [];
     const newPets = [];
+    const hybrids = [];
     for (const slot of slots) {
         const r = await harvestPlot(buyerId, slot).catch(() => null);
         if (!r?.ok) continue;
@@ -817,6 +915,7 @@ export async function harvestAll(buyerId) {
         if (r.savedSeed) seeds.push(r.savedSeed);
         if (r.foundSeed) seeds.push(r.foundSeed);
         if (r.newPet) newPets.push(r.newPet);
+        if (r.hybrid) hybrids.push(r.hybrid);
         // The critter's XP, gold and loot were already paid inside harvestPlot. Keep the announcement.
         if (r.encounter) encounters.push(r.encounter);
     }
@@ -826,7 +925,7 @@ export async function harvestAll(buyerId) {
     if (encounters.length) {
         await db.query(`UPDATE mkt_buyer SET farm_encounter = NULL WHERE id = $1`, [buyerId]).catch(() => {});
     }
-    return { ok: true, harvested: names.length, names, gold, xp, petFed, chests, seeds, encounters, newPets,
+    return { ok: true, harvested: names.length, names, gold, xp, petFed, chests, seeds, encounters, newPets, hybrids,
         goldAfter, garden: await getGarden(buyerId) };
 }
 
@@ -954,7 +1053,7 @@ export async function buyUpgrade(buyerId, key) {
 // the drop chance passed in is scaled by the member's Forager upgrade.
 export async function grantSeed(buyerId, seedId, qty = 1) {
     const n = Math.max(1, Math.round(Number(qty) || 1));
-    if (!buyerId || !SEEDS[seedId]) return;
+    if (!buyerId || !seedById(seedId)) return;
     await db.query(
         `INSERT INTO mkt_farm_seed (buyer_id, seed_id, count) VALUES ($1, $2, $3)
          ON CONFLICT (buyer_id, seed_id) DO UPDATE SET count = mkt_farm_seed.count + EXCLUDED.count`,

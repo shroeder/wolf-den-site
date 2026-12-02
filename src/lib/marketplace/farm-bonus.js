@@ -24,6 +24,14 @@ import { getEquippedUtilTotals } from "@/lib/marketplace/item-affix.js";
 // The per-stat BUFF_CAP (shared with decorations) is applied to the COMBINED total, so gear + pet can't blow
 // past the ceiling decorations already respect. Gear farm affixes and pet farm passives are quarantined from
 // boss combat (they live outside item `stats` / the pet combat aggregator), so this only ever feeds farming.
+// Stat points over their caps become a bumper-harvest chance (double gold AND double crop). A curve, not a
+// line: the top farmers already spill 400-560 points, so a linear rate maxed them out on day one and their
+// next decoration did nothing again. This approaches 15% and never reaches it — 60 over is ~2.7%, 260 is
+// ~8%, 550 is ~12% — so every extra point still moves the number.
+export const BUMPER_MAX = 0.15;
+const BUMPER_SCALE = 300;
+export const bumperChance = (buffs) => BUMPER_MAX * (1 - Math.exp(-(Number(buffs?.overflow) || 0) / BUMPER_SCALE));
+
 export async function farmBonuses(buyerId) {
     const out = emptyFarmBuffs();
     if (!buyerId) return out;
@@ -74,7 +82,12 @@ export async function farmBonuses(buyerId) {
         if (ownedFarm[k]) out[k] = (out[k] || 0) + ownedFarm[k];
     }
     if (petFarm && out[petFarm.stat] != null) out[petFarm.stat] += petFarm.value;
-    // Cap the combined total per stat (same ceiling decorations already enforce).
-    for (const k of Object.keys(out)) out[k] = Math.min(BUFF_CAP[k], out[k]);
+    // Cap the combined total per stat (same ceiling decorations already enforce) — but remember what spilled
+    // over. Decorations alone can supply twice the gold cap, so a capped farmer's next decoration did nothing
+    // at all. The spill becomes a BUMPER HARVEST chance (see harvestCrop), so every point still counts.
+    // Non-enumerable so every reader that walks the six stats keeps seeing exactly six.
+    let overflow = 0;
+    for (const k of Object.keys(out)) { overflow += Math.max(0, out[k] - BUFF_CAP[k]); out[k] = Math.min(BUFF_CAP[k], out[k]); }
+    Object.defineProperty(out, "overflow", { value: overflow, enumerable: false });
     return out;
 }

@@ -236,7 +236,14 @@ export async function decoState(buyerId) {
     // broken rather than the state.
     const { getStandState } = await import("@/lib/marketplace/petting-stand.js");
     const stand = await getStandState(buyerId).catch(() => ({ placed: false, slots: [] }));
-    return { owned, placements, buffs, buffMeta: DECO_STATS, keepout: decoKeepout(), catalog, custom: customState, stand, placedTotal: (placeRows || []).length, placedCap: PLACE_CAP };
+    // The bumper-harvest chance comes from EVERY farm source past its cap, not decorations alone, so it is
+    // read from farmBonuses. Imported lazily: farm-bonus.js reads this module.
+    let bumperPct = 0;
+    try {
+        const { farmBonuses, bumperChance } = await import("@/lib/marketplace/farm-bonus.js");
+        bumperPct = Math.round(bumperChance(await farmBonuses(buyerId)) * 1000) / 10;
+    } catch { bumperPct = 0; }
+    return { owned, placements, buffs, buffMeta: DECO_STATS, bumperPct, keepout: decoKeepout(), catalog, custom: customState, stand, placedTotal: (placeRows || []).length, placedCap: PLACE_CAP };
 }
 
 // Near-full range so decorations can live anywhere on the farm (matches the client drag clamps). A hair of

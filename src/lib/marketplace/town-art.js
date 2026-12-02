@@ -230,6 +230,23 @@ for (const [id, ripe] of Object.entries(CROP_RIPE)) {
     _cropPrompts[`crop_${id}_grow`] = _cropPlant(`young ${id} plant partway grown — a leafy green stem with several leaves and NO ripe fruit yet`, "a healthy leafy young plant, taller than a sprout");
     _cropPrompts[`crop_${id}_ripe`] = _cropPlant(`mature ${id} plant heavy with its crop`, ripe);
 }
+// Crossbred crops (farm-crops.js HYBRID_SEEDS): a RIPE sprite each and nothing else. They grow as a parent
+// does, so declaring a grow prompt would only invite something to spend money drawing it.
+const HYBRID_RIPE = {
+    sunroot: "a leafy plant whose crown shows a plump GOLDEN carrot-like root with a tuft of wheat-gold leaves",
+    emberberry: "a low bush heavy with glowing ORANGE-RED berries that shine like little embers",
+    berrycorn: "a corn stalk with one ripe cob whose kernels are bright RED like strawberries",
+    honeygrape: "a vine with a full cluster of translucent GOLDEN grapes that glow like honey",
+    spudkin: "a sprawling vine with three small round ORANGE potato-shaped pumpkins",
+    moonmelon: "a vine with one pale SILVER melon striped with purple, softly glowing",
+    sunapple: "a leafy branch bearing one bright SUNNY ORANGE apple trailing golden corn-silk strands",
+    starberry: "a small plant bearing two glowing RED star-shaped berries with faint sparkles",
+    crownroot: "a leafy plant with a golden potato at its base wearing a small natural crown of leaves",
+    prismcorn: "a corn stalk with one cob of RAINBOW-coloured jewel-like kernels",
+    lanternfruit: "a branch hanging one round glowing AMBER fruit shaped like a paper lantern",
+    celestine: "a slender plant crowned with one glowing PALE-BLUE star-shaped fruit ringed by tiny sparkles",
+};
+for (const [id, ripe] of Object.entries(HYBRID_RIPE)) _cropPrompts[`crop_${id}_ripe`] = _cropPlant(`mature ${id} plant heavy with its crop`, ripe);
 Object.assign(ART_PROMPTS, _cropPrompts);
 
 // ── ALL HALLOWS' IN THE PLAZA ────────────────────────────────────────────────────────────────────────────────
