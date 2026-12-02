@@ -64,7 +64,11 @@ export const TOWN_EVENT_TYPES = {
         name: "The Drowned Crew", emoji: "🌊", hp: 2900, enemies: 6, rewardGold: 2900, durationMin: 15, duelPower: 19,
         pushTitle: "🌊 Something came up the beach and into the plaza.", pushBody: "Heavy, slow and hard to hurt. Bring something that cuts armour.",
     },
+    // HALLOWE'EN ONLY since 2026-12-02. Luke: "i just want it only to be on during halloween" — a court of
+    // candle-bearers, wraiths and an undead king reads as the season, and it was still running in December.
+    // `season` takes it out of the year-round draw; in October it joins the Hallowe'en skirmishes.
     hollow_court: {
+        season: "halloween",
         name: "The Hollow Court", emoji: "🕯️", hp: 3200, enemies: 7, rewardGold: 3400, durationMin: 16, duelPower: 21,
         pushTitle: "🕯️ The Hollow Court is holding session in the plaza.", pushBody: "They are casting. Your element and your cooldowns decide this one.",
     },
