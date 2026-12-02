@@ -206,9 +206,11 @@ export async function sendExpedition(buyerId, { petId, zone, hours, ownerId = nu
     if (borrowing && (open || []).some((r) => String(r.pet_owner_id) !== String(buyerId))) return { ok: false, error: "one_borrow" };
     const row = await db.queryOne(
         `INSERT INTO mkt_pet_expedition (buyer_id, pet_id, pet_owner_id, zone, hours, ends_at)
-         VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(hours => $5::int))
+         VALUES ($1, $2, $3, $4, $5::smallint, NOW() + make_interval(hours => $6::int))
          ON CONFLICT DO NOTHING RETURNING id`,
-        [buyerId, petId, owner, zone, dur.hours]).catch(() => null);
+        // Hours passed twice on purpose: one parameter used as both a smallint and an int makes Postgres refuse
+        // the statement ("inconsistent types deduced for parameter"), and the catch would read it as already_out.
+        [buyerId, petId, owner, zone, dur.hours, dur.hours]).catch(() => null);
     if (!row) return { ok: false, error: "already_out" };
     await trackActivity(buyerId, "expedition_send", { petId, zone, hours: dur.hours, borrowed: borrowing || undefined }).catch(() => {});
     await bumpQuestProgress(buyerId, "expedition_send", 1).catch(() => {});

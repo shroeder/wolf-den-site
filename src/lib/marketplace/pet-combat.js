@@ -3,20 +3,25 @@ import "server-only";
 import { db } from "@/lib/db";
 import { levelForXp } from "@/lib/marketplace/xp.js";
 import { COLLECTIBLES, collectibleById, isCollectibleUnlocked } from "@/lib/marketplace/collectibles.js";
-import { combinePetBonuses } from "@/lib/marketplace/pet-perks.js";
+import { combinePetBonuses, SYSTEM_PERK_CAP } from "@/lib/marketplace/pet-perks.js";
+import { mealEffect, MEAL_KIND_PREFIX, MEAL_CAP_MULT } from "@/lib/marketplace/meals.js";
 import { getPetXpMap, getPetXpForBuyers, levelsFromXpMap } from "@/lib/marketplace/pet-level.js";
 
 // A member's pet combat/economy bonus: passive stats from every OWNED pet + the equipped pet's signature
 // perk. Dependency-light (db + collectibles + pet-perks) so boss.js can use it without an import cycle.
 export async function getPetCombatBonus(buyerId) {
     if (!buyerId) return { stats: {}, economy: {}, proc: {} };
-    const [buyer, rows, petXp] = await Promise.all([
+    const [buyer, rows, petXp, mealRow] = await Promise.all([
         db.queryOne(
             `SELECT COALESCE(xp,0) AS xp, featured_collectible, whistle_pet,
                     (whistle_day = (NOW() AT TIME ZONE 'America/Chicago')::date) AS whistle_today
                FROM mkt_buyer WHERE id = $1`, [buyerId]).catch(() => null),
         db.query(`SELECT ref FROM mkt_cosmetic_unlock WHERE buyer_id = $1 AND category = 'pet'`, [buyerId]).catch(() => []),
         getPetXpMap(buyerId).catch(() => ({})),
+        // The meal you are eating (meals.js). Read here so every system that asks getPetSystemPerk gets it.
+        db.queryOne(
+            `SELECT kind FROM mkt_user_boost WHERE buyer_id = $1 AND kind LIKE 'meal:%' AND expires_at > NOW()
+              ORDER BY expires_at DESC LIMIT 1`, [buyerId]).catch(() => null),
     ]);
     const level = levelForXp(buyer?.xp || 0).level;
     const granted = new Set(rows.map((r) => r.ref));
@@ -35,7 +40,20 @@ export async function getPetCombatBonus(buyerId) {
         && buyer.whistle_pet && buyer.whistle_pet !== buyer.featured_collectible
         ? collectibleById(buyer.whistle_pet)
         : null;
-    return combinePetBonuses(owned, equipped, levelsFromXpMap(petXp), enshrined, powers, lingering);
+    const bonus = combinePetBonuses(owned, equipped, levelsFromXpMap(petXp), enshrined, powers, lingering);
+    // ── A MEAL SITS ON TOP OF THE PET, NOT INSIDE ITS CEILING ────────────────────────────────────────────
+    // Inside the pet cap, anybody with a maxed pet in that niche would eat and feel nothing. On top of it, held
+    // to MEAL_CAP_MULT x that cap so a pet and a meal together cannot run away with the system.
+    const meal = mealRow ? mealEffect(String(mealRow.kind).slice(MEAL_KIND_PREFIX.length)) : null;
+    if (meal) {
+        bonus.system = { ...(bonus.system || {}) };
+        for (const [k, v] of Object.entries(meal.values)) {
+            const cap = SYSTEM_PERK_CAP[k];
+            const sum = (Number(bonus.system[k]) || 0) + v;
+            bonus.system[k] = cap == null ? sum : Math.min(cap * MEAL_CAP_MULT, sum);
+        }
+    }
+    return bonus;
 }
 
 // Pure: manual-damage multiplier from a combined stats object (Might, Crit chance/power, Extra strike),

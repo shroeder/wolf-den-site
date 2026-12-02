@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "kitchen-meals",
+        date: "2026-12-02",
+        tag: "new",
+        title: "Eat what you cook",
+        blurb: "Dishes aren't just pet food any more. You can eat one yourself for a boost somewhere else in the Den. Every dish belongs to one of five kinds of meal, based on what it's made of. A Farmhand's meal makes crops grow faster and harvest double more often. An Angler's meal brings rarer and bigger fish. A Sailor's meal pays more gold at sea and finds more treasure on a cast. A Smith's meal gets you more parts from salvage and free enhances at the Forge. A Feast gives chests a better chance to roll a rarity higher. Better dishes are stronger and last longer, from one hour for a Simple dish to eight hours for a Master one. You can have one meal at a time, and eating another replaces it. A meal stacks on top of your pet's perk rather than being swallowed by it. Open the new Table tab in the Kitchen to see your dishes and what each one does, or tap Eat it now right after you cook one. Every recipe card now says what its dish does when you eat it, too.",
+        href: "/marketplace/cooking",
+    },
+    {
         key: "pet-expeditions",
         date: "2026-12-02",
         tag: "new",

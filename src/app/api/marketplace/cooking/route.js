@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getAuthenticatedBuyer } from "@/lib/marketplace/buyer-session.js";
 import { cookRecipe, cookWithPrereqs, devReset, devStock, getKitchenState, upgradeKitchen } from "@/lib/marketplace/cooking.js";
+import { eatDish } from "@/lib/marketplace/meals-server.js";
 import { withRequestLogging } from "@/lib/server-logger";
 
 export const runtime = "nodejs";
@@ -33,6 +34,8 @@ export async function POST(request) {
                     ? await cookWithPrereqs(buyer.id, String(b.recipe || ""), { quality: b.quality, chain: b.chain })
                     : await cookRecipe(buyer.id, String(b.recipe || ""), { quality: b.quality, chain: b.chain }));
                 case "upgrade": return noStore(await upgradeKitchen(buyer.id, String(b.track || "")));
+                // Eat a dish from the stash for a timed buff (meals.js). Replaces any meal already active.
+                case "eat": return noStore(await eatDish(buyer.id, String(b.dish || "")));
                 // Owner-only test tools — the gate is inside, not here.
                 case "dev_stock": return noStore(await devStock(buyer.id, String(b.what || "all")));
                 case "dev_reset": return noStore(await devReset(buyer.id));

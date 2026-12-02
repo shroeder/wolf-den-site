@@ -24,6 +24,8 @@ import { grantCandy } from "@/lib/marketplace/candy.js";
 import { rollTicket } from "@/lib/marketplace/gachapon.js";
 import { equippedPowers, oneIn, claimPowerUse, powerUsesLeft, ASCENSION_POWERS } from "@/lib/marketplace/ascension-powers.js";
 import { surpriseChest, SURPRISE_WEIGHT } from "@/lib/marketplace/chests.js";
+import { mealText, mealEffect } from "@/lib/marketplace/meals.js";
+import { activeMeal, dishShelf } from "@/lib/marketplace/meals-server.js";
 
 // What the member's OWNED kitchen pets add, as flat percentage points on each odds key. Owned, not equipped —
 // same rule the Forge set uses, so collecting them is the reward rather than juggling which one is out.
@@ -1265,6 +1267,8 @@ export async function getKitchenState(buyerId) {
             // which you keep and can feed. Sent per recipe so the card can state the number before you spend
             // the ingredients — the reveal already says it afterwards, which is the wrong end for a decision.
             petXp: r.kind === "dish" ? dishPetXp(r.tier) : 0,
+            // What it does if you EAT it instead (meals.js) — the other use a dish has.
+            meal: r.kind === "dish" ? { name: mealEffect(r.id)?.name || null, text: mealText(r.id) } : null,
             payout: r.kind === "dish" ? {
                 // In LADDER order — bottom rung first. Sorting by anything else would go straight back to
                 // implying a lottery.
@@ -1416,6 +1420,9 @@ export async function getKitchenState(buyerId) {
             flawlessAt: 92,
         },
         isOwner: isOwner(buyerId),
+        // MEALS (meals.js): what you are eating now, and the dishes you could eat.
+        meal: await activeMeal(buyerId).catch(() => null),
+        table: await dishShelf(buyerId).catch(() => []),
     };
 }
 
@@ -1766,7 +1773,8 @@ export async function cookRecipe(buyerId, recipeId, { quality = null, chain = 0 
             reward: { ...lbl, kind: r.kind, rung: rung + 1, rungs: ladder.length,
                 reachedBand: rollOutcome.reachedBand, missedBand: rollOutcome.missedBand,
                 bandChance: rollOutcome.chance || null },
-            sprite: spriteMap[rec.id] || null, petXp: dishXp };
+            sprite: spriteMap[rec.id] || null, petXp: dishXp,
+            meal: rec.kind === "dish" ? { name: mealEffect(rec.id)?.name || null, text: mealText(rec.id) } : null };
     }
 
     // Big Pot rides here — the one axis Seasoning, Heat and Larder all leave alone.

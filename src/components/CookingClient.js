@@ -9,6 +9,14 @@ import FeatureDailies from "@/components/FeatureDailies";
 
 // Kitchen icons are SPRITES, never emoji — emoji are the OS's artwork and render differently on every device.
 // Falls back to empty rather than a broken-image glyph, so a missing file is invisible instead of ugly.
+// "2h 14m" / "38m" until an ISO time. Computed at render; the Kitchen re-renders often enough for a meal timer.
+function timeLeft(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    if (!(ms > 0)) return "ending";
+    const m = Math.ceil(ms / 60000);
+    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
 function TrackIcon({ src, className }) {
     const [bad, setBad] = useState(false);
     if (bad || !src) return null;
@@ -127,6 +135,22 @@ export default function CookingClient({ initial }) {
     }, []);
 
     const say = (msg) => { setFlash(msg); setTimeout(() => setFlash(null), 2300); };
+
+    // ── EAT A DISH (meals.js) ── replaces any meal already active; the server answers with the new one and
+    // the kitchen state is re-read so the Table and the stash counts agree.
+    const [ateFor, setAteFor] = useState(null); // the reveal (result object) whose dish was eaten
+    const eat = useCallback(async (dishId) => {
+        setBusy(true);
+        try {
+            const r = await fetch("/api/marketplace/cooking", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "eat", dish: dishId }),
+            }).then((x) => x.json()).catch(() => null);
+            if (!r?.ok) { setFlash(r?.error === "none_left" ? "You don't have one of those left." : "That didn't go through."); setTimeout(() => setFlash(null), 2300); return null; }
+            const fresh = await fetch("/api/marketplace/cooking", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+            if (fresh?.unlocked) setState(fresh);
+            return r;
+        } finally { setBusy(false); }
+    }, []);
 
     // ── BUYING THE MISSING INGREDIENT WITHOUT LEAVING THE RECIPE ─────────────────────────────────────────
     // `buying` is the ref of the need row whose stall panel is open, and `wantQty` how many UNITS of it the
@@ -349,8 +373,16 @@ export default function CookingClient({ initial }) {
                 {flash ? <div className="ck-flash">{flash}</div> : null}
             </section>
 
+            {s.meal ? (
+                <div className="ck-meal-now">
+                    <span><b>Eating: {s.meal.name}</b> <span className="muted">({s.meal.dishName})</span></span>
+                    <span className="ck-meal-now-what">{s.meal.text.replace(/ for \d+ hours?$/, "")} · {timeLeft(s.meal.expiresAt)} left</span>
+                </div>
+            ) : null}
+
             <div className="ck-viewtabs">
                 {[["recipes", "/images/cooking/tab-recipes.png", "Recipes"],
+                  ["table", "/images/cooking/dish.png", "Table"],
                   ["pantry", "/images/cooking/tab-pantry.png", "Pantry"],
                   ["upgrades", "/images/cooking/tab-upgrades.png", "Upgrades"]].map(([k, icon, label]) => (
                     <button key={k} type="button" className={`ck-viewtab${view === k ? " is-on" : ""}`} onClick={() => setView(k)}>
@@ -377,6 +409,27 @@ export default function CookingClient({ initial }) {
                         ))}
                     </div>
                 )}
+            </section>
+
+            <section className="card" hidden={view !== "table"}>
+                <div className="ck-sec">The Table <span className="muted">· eat what you cook</span></div>
+                <p className="ck-cooks-note" style={{ textAlign: "left", margin: "4px 0 10px" }}>
+                    Eat a dish for a boost somewhere else in the Den. One meal at a time: eating another replaces it.
+                    Better dishes are stronger and last longer. A dish you eat is not fed to a pet.
+                </p>
+                {(s.table || []).length ? (
+                    <div className="ck-table">
+                        {s.table.map((d) => (
+                            <div key={d.id} className="ck-table-row">
+                                <div className="ck-table-who">
+                                    <b>{d.name}</b> <span className="muted">×{d.count}</span>
+                                    <span className="ck-table-meal">{d.mealName}: {d.text}</span>
+                                </div>
+                                <button type="button" className="btn ck-table-eat" disabled={busy} onClick={() => eat(d.id)}>Eat</button>
+                            </div>
+                        ))}
+                    </div>
+                ) : <p className="muted" style={{ fontSize: "0.85rem" }}>No dishes in your stash. Cook one and it lands here.</p>}
             </section>
 
             <section className="card" hidden={view !== "recipes"}>
@@ -537,6 +590,11 @@ export default function CookingClient({ initial }) {
                                                 {r.petXp ? (
                                                     <p className="ck-pool-feed">
                                                         You keep <b>{r.name}</b> — feed it to a pet for <b>+{r.petXp.toLocaleString()} pet XP</b>.
+                                                    </p>
+                                                ) : null}
+                                                {r.meal?.text ? (
+                                                    <p className="ck-pool-feed">
+                                                        Or eat it yourself, a <b>{r.meal.name}</b>: {r.meal.text}.
                                                     </p>
                                                 ) : null}
                                                 {/* The gold is GUARANTEED and stated first — the roll is a bonus on top. Listing
@@ -750,6 +808,16 @@ export default function CookingClient({ initial }) {
                                 <b> +{result.made.petXp.toLocaleString()} pet XP</b>.
                             </div>
                         ) : null}
+                        {result.made.meal?.text ? (
+                            <div className="ck-reveal-dish">
+                                Or eat it now, a <b>{result.made.meal.name}</b>: {result.made.meal.text}.
+                                <div style={{ marginTop: 6 }}>
+                                    {ateFor === result
+                                        ? <b>Eaten. Enjoy.</b>
+                                        : <button type="button" className="btn ck-table-eat" disabled={busy} onClick={() => eat(result.made.id).then((r) => { if (r) setAteFor(result); })}>Eat it now</button>}
+                                </div>
+                            </div>
+                        ) : null}
                         {/* THE NEAR-MISS, SAID OUT LOUD. Without this a flawless run that loses the top-rung
                             roll shows a perfect timing score next to a mid-ladder prize and reads as a broken
                             ladder — which is exactly how it was reported. */}
@@ -805,6 +873,15 @@ const CK_CSS = `
     color: rgba(255,255,255,0.82); background: rgba(126,200,255,0.10);
     border: 1px solid rgba(126,200,255,0.28); border-radius: 10px; padding: 7px 10px; }
 .ck-reveal-dish b { color: #cfe6ff; }
+.ck-meal-now { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 10px 0 0; padding: 9px 12px; border-radius: 12px;
+    background: rgba(120, 220, 160, 0.1); border: 1px solid rgba(120, 220, 160, 0.45); font-size: 0.86rem; }
+.ck-meal-now-what { opacity: 0.9; }
+.ck-table { display: grid; gap: 8px; }
+.ck-table-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }
+.ck-table-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; font-size: 0.88rem; }
+.ck-table-meal { font-size: 0.78rem; opacity: 0.85; }
+.ck-table-eat { flex: 0 0 auto; padding: 7px 14px; font-weight: 800; }
 /* HERO — the building art sits behind the title, faded and pushed right, so the header has an identity
    without costing legibility. */
 .ck-hero { position: relative; overflow: hidden; }
