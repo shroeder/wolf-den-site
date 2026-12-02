@@ -378,6 +378,9 @@ export const BADGE_BONUSES = {
     // Every recipe in the book, and 2,500 plates — the two nobody has. Priced beside master_gardener.
     cook_librarian: F({ growSpeed: 6, seedLuck: 6, harvestLuck: 6, petXp: 6 }),
     cook_master: F({ petXp: 8, goldHarvest: 6, harvestLuck: 6 }),
+    cook_signature: F({ petXp: 4, harvestLuck: 3 }), cook_house: F({ petXp: 6, goldHarvest: 4 }),
+    cook_perfected: F({ petXp: 8, goldHarvest: 6, harvestLuck: 6 }),
+    cook_experiment_first: F({ seedLuck: 3 }), cook_experiment_all: F({ petXp: 6, seedLuck: 6, harvestLuck: 4 }),
 
     // THE DUNGEONS → Depths affinity, the stat family whose own blurb reads "powers delving, mining & smelting".
     // Nerve is roof safety, which is the delving equivalent of surviving the floor you are standing on.

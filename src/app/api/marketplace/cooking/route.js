@@ -36,6 +36,10 @@ export async function POST(request) {
                 case "upgrade": return noStore(await upgradeKitchen(buyer.id, String(b.track || "")));
                 // Eat a dish from the stash for a timed buff (meals.js). Replaces any meal already active.
                 case "eat": return noStore(await eatDish(buyer.id, String(b.dish || "")));
+                case "experiment": {
+                    const { runExperiment } = await import("@/lib/marketplace/kitchen-experiment.js");
+                    return noStore(await runExperiment(buyer.id, Array.isArray(b.refs) ? b.refs.slice(0, 3) : []));
+                }
                 // Owner-only test tools — the gate is inside, not here.
                 case "dev_stock": return noStore(await devStock(buyer.id, String(b.what || "all")));
                 case "dev_reset": return noStore(await devReset(buyer.id));

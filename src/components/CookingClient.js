@@ -139,6 +139,36 @@ export default function CookingClient({ initial }) {
     // ── EAT A DISH (meals.js) ── replaces any meal already active; the server answers with the new one and
     // the kitchen state is re-read so the Table and the stash counts agree.
     const [ateFor, setAteFor] = useState(null); // the reveal (result object) whose dish was eaten
+
+    // ── THE EXPERIMENT POT (kitchen-experiment.js) ── three different ingredients, one of each.
+    const [pot, setPot] = useState([]);
+    const [potResult, setPotResult] = useState(null);
+    const togglePot = (ref) => {
+        setPotResult(null);
+        setPot((p) => p.includes(ref) ? p.filter((x) => x !== ref) : p.length >= 3 ? p : [...p, ref]);
+    };
+    const experiment = useCallback(async (refs) => {
+        setBusy(true);
+        try {
+            const r = await fetch("/api/marketplace/cooking", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "experiment", refs }),
+            }).then((x) => x.json()).catch(() => null);
+            if (!r?.ok) {
+                const why = {
+                    tried: `You've tried those three already. ${r?.hint || ""}`.trim(),
+                    known: `That's ${r?.name || "a recipe"}, and you already know it.`,
+                    missing: `You're out of ${r?.name || "one of those"}.`,
+                    need_three: "Pick three different ingredients.",
+                }[r?.error] || "That didn't go through.";
+                setPotResult({ error: why });
+                return;
+            }
+            setPotResult(r);
+            setPot([]);
+            const fresh = await fetch("/api/marketplace/cooking", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+            if (fresh?.unlocked) setState(fresh);
+        } finally { setBusy(false); }
+    }, []);
     const eat = useCallback(async (dishId) => {
         setBusy(true);
         try {
@@ -383,6 +413,7 @@ export default function CookingClient({ initial }) {
             <div className="ck-viewtabs">
                 {[["recipes", "/images/cooking/tab-recipes.png", "Recipes"],
                   ["table", "/images/cooking/dish.png", "Table"],
+                  ["experiment", "/images/cooking/dish.png", "Experiment"],
                   ["pantry", "/images/cooking/tab-pantry.png", "Pantry"],
                   ["upgrades", "/images/cooking/tab-upgrades.png", "Upgrades"]].map(([k, icon, label]) => (
                     <button key={k} type="button" className={`ck-viewtab${view === k ? " is-on" : ""}`} onClick={() => setView(k)}>
@@ -409,6 +440,64 @@ export default function CookingClient({ initial }) {
                         ))}
                     </div>
                 )}
+            </section>
+
+            <section className="card" hidden={view !== "experiment"}>
+                <div className="ck-sec">The Experiment Pot <span className="muted">· {s.experiment?.found || 0}/{s.experiment?.total || 12} secret recipes found</span></div>
+                <p className="ck-cooks-note" style={{ textAlign: "left", margin: "4px 0 10px" }}>
+                    Twelve recipes aren&rsquo;t in any book. Each one is three ingredients. Put any three different ones
+                    in the pot, one of each. Get it right and you learn the recipe. Get it wrong and you get a Mystery
+                    Stew for your pet, and the pot tells you how close you were.
+                </p>
+                <div className="ck-pot">
+                    {[0, 1, 2].map((i) => {
+                        const ref = pot[i];
+                        const ing = ref ? (s.pantry || []).find((p) => p.ref === ref) : null;
+                        return (
+                            <button key={i} type="button" className={`ck-pot-slot${ing ? " is-full" : ""}`} disabled={!ing} onClick={() => ing && togglePot(ing.ref)}>
+                                {ing ? <><Art sprite={ing.sprite} fallback={ing.fallback} size={34} alt={ing.name} /><span>{ing.name}</span></> : <span className="muted">Empty</span>}
+                            </button>
+                        );
+                    })}
+                </div>
+                <button type="button" className="btn ck-pot-go" disabled={busy || pot.length !== 3} onClick={() => experiment(pot)}>
+                    {pot.length === 3 ? "Cook it" : `Pick ${3 - pot.length} more`}
+                </button>
+                {potResult ? (
+                    <div className={`ck-pot-result${potResult.found ? " is-found" : ""}`}>
+                        {potResult.error ? potResult.error
+                            : potResult.found ? <>You found a secret recipe: <b>{potResult.found.name}</b>. It&rsquo;s in your book now.</>
+                            : <>A Mystery Stew. <b>{potResult.hint}</b></>}
+                    </div>
+                ) : null}
+                <div className="ck-sec" style={{ marginTop: 14 }}>Your pantry <span className="muted">· tap to add</span></div>
+                <div className="ck-pantry">
+                    {(s.pantry || []).filter((p) => p.kind !== "bait").map((p) => (
+                        <button key={p.ref} type="button" className={`ck-ing is-${p.rarity}${pot.includes(p.ref) ? " is-picked" : ""}`} title={p.name} onClick={() => togglePot(p.ref)}>
+                            <Art sprite={p.sprite} fallback={p.fallback} size={30} alt={p.name} />
+                            <span className="ck-ing-n">{p.qty}</span>
+                        </button>
+                    ))}
+                </div>
+                {(s.experiment?.pages || []).some((pg) => pg.found) ? (
+                    <>
+                        <div className="ck-sec" style={{ marginTop: 14 }}>Found</div>
+                        {s.experiment.pages.filter((pg) => pg.found).map((pg) => (
+                            <div key={pg.id} className="ck-pot-try"><b>{pg.name}</b> <span className="muted">{pg.ingredients.join(", ")}</span></div>
+                        ))}
+                    </>
+                ) : null}
+                {(s.experiment?.tries || []).some((t) => !t.found) ? (
+                    <>
+                        <div className="ck-sec" style={{ marginTop: 14 }}>Notebook <span className="muted">· what you&rsquo;ve tried</span></div>
+                        {s.experiment.tries.filter((t) => !t.found).map((t) => (
+                            <div key={t.combo} className={`ck-pot-try is-h${t.hintN}`}>
+                                <span>{t.names.join(" + ")}</span>
+                                <span className="muted">{t.hintN === 2 ? "Two belong together" : t.hintN === 1 ? "One is in a recipe" : "Nothing here"}</span>
+                            </div>
+                        ))}
+                    </>
+                ) : null}
             </section>
 
             <section className="card" hidden={view !== "table"}>
@@ -470,6 +559,12 @@ export default function CookingClient({ initial }) {
                                         <span className="ck-recipe-name">{r.name}</span>
                                         <span className="ck-recipe-tier">
                                             {r.tierName}{r.kind === "prep" ? " · prep" : r.kind === "bait" ? " · bait" : ""}{r.known && r.timesCooked ? ` · made ${r.timesCooked}×` : ""}
+                                            {r.known && r.mastery ? (
+                                                <span className={`ck-star is-s${r.mastery.stars}`}>
+                                                    {r.mastery.stars ? ` · ${r.mastery.name} star` : ""}
+                                                    {r.mastery.next ? ` · ${r.mastery.next - r.mastery.cooks} more to ${["Bronze", "Silver", "Gold"][r.mastery.stars]}` : ""}
+                                                </span>
+                                            ) : null}
                                         </span>
                                     </span>
                                     {r.known
@@ -829,6 +924,7 @@ export default function CookingClient({ initial }) {
                             </div>
                         ) : null}
                         <div className="ck-reveal-tags">
+                            {result.made?.reward?.masteryLifted ? <span className="ck-tag mastery">Your {["", "bronze", "silver", "gold"][result.made.reward.masteryStars]} star kept this off the bottom rung</span> : null}
                             {result.bumped ? <span className="ck-tag heat">The heat caught it — a tier better</span> : null}
                             {result.portions > 1 ? <span className="ck-tag season">Second helping — the spoils paid ×{result.portions}</span> : null}
                             {result.freeCook ? <span className="ck-tag larder">The larder covered it — no ingredients used</span> : null}
@@ -876,6 +972,24 @@ const CK_CSS = `
 .ck-meal-now { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 10px 0 0; padding: 9px 12px; border-radius: 12px;
     background: rgba(120, 220, 160, 0.1); border: 1px solid rgba(120, 220, 160, 0.45); font-size: 0.86rem; }
 .ck-meal-now-what { opacity: 0.9; }
+.ck-star.is-s1 { color: #e0a070; }
+.ck-star.is-s2 { color: #d6dde6; }
+.ck-star.is-s3 { color: #ffd75e; }
+.ck-tag.mastery { background: rgba(255, 215, 94, 0.14); border-color: rgba(255, 215, 94, 0.5); }
+.ck-pot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ck-pot-slot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 76px;
+    padding: 8px 4px; border-radius: 12px; border: 1px dashed rgba(255,255,255,0.25); background: rgba(255,255,255,0.04);
+    color: inherit; font: inherit; font-size: 0.78rem; text-align: center; }
+.ck-pot-slot.is-full { border-style: solid; border-color: rgba(201, 162, 255, 0.6); background: rgba(201, 162, 255, 0.1); cursor: pointer; }
+.ck-pot-go { display: block; width: 100%; margin: 10px 0 0; }
+.ck-pot-result { margin: 10px 0 0; padding: 9px 12px; border-radius: 12px; font-size: 0.86rem; line-height: 1.45;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.18); }
+.ck-pot-result.is-found { background: rgba(201, 162, 255, 0.14); border-color: rgba(201, 162, 255, 0.6); }
+.ck-ing.is-picked { outline: 2px solid #c9a2ff; outline-offset: 1px; }
+button.ck-ing { font: inherit; color: inherit; cursor: pointer; }
+.ck-pot-try { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; padding: 6px 2px; font-size: 0.82rem;
+    border-bottom: 1px solid rgba(255,255,255,0.07); }
+.ck-pot-try.is-h2 .muted { color: #ffd75e; opacity: 1; }
 .ck-table { display: grid; gap: 8px; }
 .ck-table-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 12px;
     background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }

@@ -72,6 +72,8 @@ export const CONSUMABLES = {
     // PET TREATS — feed your EQUIPPED pet to level it up. Six buyable tiers + four drop-only.
     treat_bone: { name: "Pet Treat", emoji: "🦴", kind: "treat", desc: "Feed your equipped pet +25 pet XP.", price: 400, effect: { type: "pet_xp", amount: 25 } },
     treat_snack: { name: "Hearty Snack", emoji: "🍖", kind: "treat", desc: "Feed your equipped pet +75 pet XP.", price: 1000, effect: { type: "pet_xp", amount: 75 } },
+    // From the Kitchen's Experiment Pot when the three ingredients are not a secret recipe. Not sold.
+    mystery_stew: { name: "Mystery Stew", emoji: "🍲", kind: "treat", desc: "Whatever came out of the Experiment Pot. Feed your equipped pet +20 pet XP.", price: null, effect: { type: "pet_xp", amount: 20 } },
     treat_toy: { name: "Chew Toy", emoji: "🧸", kind: "treat", desc: "Feed your equipped pet +150 pet XP.", price: 1800, effect: { type: "pet_xp", amount: 150 } },
     treat_feast: { name: "Pet Feast", emoji: "🍲", kind: "treat", desc: "Feed your equipped pet +300 pet XP.", price: 3200, effect: { type: "pet_xp", amount: 300 } },
     treat_golden: { name: "Golden Bone", emoji: "✨", kind: "treat", desc: "Feed your equipped pet +600 pet XP.", price: 6000, effect: { type: "pet_xp", amount: 600 } },

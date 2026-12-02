@@ -277,7 +277,45 @@ export const HALLOWEEN_RECIPES = [
       "One night a year, the thing that was pulled up gets the head of the table."),
 ];
 
-export const FULL_BOOK = [...RECIPES, ...MASTER_RECIPES, ...SEASON_RECIPES, ...DEEP_RECIPES, ...HALLOWEEN_RECIPES];
+// ── THE EXPERIMENT POT'S TWELVE ──────────────────────────────────────────────────────────────────────────────
+// Luke: "Build both" (mastery and the Experiment Pot). These are the only recipes in the game nobody can be
+// handed. No chest, wheel, dig or merchant teaches them — they are NOT in recipeBookFor, so no roll can land on
+// one. You find a page by putting exactly its three ingredients in the pot (kitchen-experiment.js).
+//
+// Every page is exactly THREE different ingredients, and no two pages share the same three, so the pot's hint
+// ("two of these belong together") always points at something real. Quantities are what cooking it costs once
+// it is known; the pot only ever takes one of each.
+//
+// `secret: true` is what recipeSource reads, and what keeps them off every locked list until found.
+const X = (id, name, tier, need, flavor) => ({ ...R(id, name, tier, need, flavor), secret: true });
+export const SECRET_RECIPES = [
+    X("r_x_fishcakes", "Harbour Fishcakes", 2, { fish_sardine: 2, potato: 2, p_flour: 1 },
+      "Somebody on the docks swears they invented these. Everybody on the docks swears that."),
+    X("r_x_carrot_tart", "Carrot Jam Tart", 2, { carrot: 2, p_jam: 1, p_dough: 1 },
+      "It should not work. It works."),
+    X("r_x_cockle_chowder", "Cockle Corn Chowder", 2, { corn: 2, fish_cockle: 2, p_butter: 1 },
+      "Thick enough to stand a spoon in, which is the test."),
+    X("r_x_squid_loaf", "Squid Ink Loaf", 3, { fish_squid: 2, p_dough: 1, wheat: 3 },
+      "Black as a cellar and twice as good."),
+    X("r_x_wine_eel", "Wine-Glazed Eel", 3, { fish_eel: 1, p_wine: 1, grape: 2 },
+      "The eel did not want to be here. The grapes did."),
+    X("r_x_prawn_pumpkin", "Pumpkin Prawn Pot", 3, { fish_shrimp: 2, pumpkin: 1, p_butter: 1 },
+      "Orange on orange, and nobody leaves any."),
+    X("r_x_smoked_apple", "Smoked Apple Board", 4, { p_smoked: 1, goldenapple: 1, p_syrup: 1 },
+      "Sweet, smoke, gold. In that order."),
+    X("r_x_fire_octopus", "Fire-Oil Octopus", 4, { fish_octopus: 1, p_chilli: 1, potato: 2 },
+      "Eight arms, all of them regretting it."),
+    X("r_x_roe_blini", "Roe Blini", 4, { p_roe: 1, p_flour: 2, p_butter: 1 },
+      "Small, round, gone in a breath."),
+    X("r_x_star_tuna", "Star-Seared Tuna", 5, { fish_tuna: 1, p_essence: 1, strawberry: 2 },
+      "Seared over something that is not quite fire."),
+    X("r_x_lobster_gold", "Golden Lobster Thermidor", 5, { fish_lobster: 1, goldenapple: 1, p_wine: 1 },
+      "Rich enough to be rude about it."),
+    X("r_x_leviathan_pie", "Leviathan Pot Pie", 5, { p_leviathan: 1, p_dough: 2, pumpkin: 1 },
+      "One slice is a meal. One pie is a feast for a ship."),
+];
+
+export const FULL_BOOK = [...RECIPES, ...MASTER_RECIPES, ...SEASON_RECIPES, ...DEEP_RECIPES, ...HALLOWEEN_RECIPES, ...SECRET_RECIPES];
 const BOOK = FULL_BOOK;
 // Resolves BOTH books. A member who owns a master page has it in mkt_recipe_known and needs it to render,
 // and a page nobody can cook is not protected by refusing to name it.

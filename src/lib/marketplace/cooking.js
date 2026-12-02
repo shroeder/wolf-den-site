@@ -25,6 +25,7 @@ import { rollTicket } from "@/lib/marketplace/gachapon.js";
 import { equippedPowers, oneIn, claimPowerUse, powerUsesLeft, ASCENSION_POWERS } from "@/lib/marketplace/ascension-powers.js";
 import { surpriseChest, SURPRISE_WEIGHT } from "@/lib/marketplace/chests.js";
 import { mealText, mealEffect } from "@/lib/marketplace/meals.js";
+import { masteryFor, masteryFloor } from "@/lib/marketplace/kitchen-mastery.js";
 import { activeMeal, dishShelf } from "@/lib/marketplace/meals-server.js";
 
 // What the member's OWNED kitchen pets add, as flat percentage points on each odds key. Owned, not equipped —
@@ -1087,6 +1088,19 @@ async function cookingBadges(buyerId, ctx = {}) {
     if (row.bestchain >= 5) await g("cook_chain");
     if (ctx.recipeId === "r_grand_feast") await g("cook_grand");
     if (ctx.recipeId === "r_wolfs_table") await g("cook_wolfs");
+    // MASTERY (kitchen-mastery.js) — gold stars on dishes. Tier-weighted thresholds, so it is counted here off
+    // the per-recipe cook counts rather than in SQL.
+    const cooked = await db.query(
+        `SELECT recipe_id, COALESCE(times_cooked,0)::int AS n FROM mkt_recipe_known WHERE buyer_id = $1 AND times_cooked > 0`,
+        [buyerId]).catch(() => []);
+    const goldIds = new Set((cooked || []).filter((k) => {
+        const rec = recipeById(k.recipe_id);
+        return rec?.kind === "dish" && masteryFor(rec.tier, k.n).stars >= 3;
+    }).map((k) => k.recipe_id));
+    if (goldIds.size >= 10) await g("cook_signature");
+    if (goldIds.size >= 30) await g("cook_house");
+    const baseDishes = RECIPES.filter((r) => r.kind === "dish");
+    if (baseDishes.length && baseDishes.every((r) => goldIds.has(r.id))) await g("cook_perfected");
 }
 
 // The three you start with. An empty recipe book is a dead screen — you can't cook, so you can't learn what
@@ -1098,6 +1112,7 @@ export const STARTER_RECIPES = ["k_flour", "r_porridge", "r_roast_roots"];
 // the same chests everything else rare does. Shown on the locked card so "undiscovered" is a lead, not a wall.
 export function recipeSource(rec) {
     if (!rec) return { key: "farm", label: "Found while working the farm" };
+    if (rec.secret) return { key: "experiment", label: "Discovered in the Experiment Pot" };
     const refs = Object.keys(rec.need || {});
     const fishy = refs.some((r) => r.startsWith("fish_"));
     if (rec.tier >= 5) return { key: "chest", label: "Gold & mythic chests, and the Gold Merchant" };
@@ -1249,6 +1264,8 @@ export async function getKitchenState(buyerId) {
             sprite: sprites[r.id] || null,
             tierName: tierMeta(r.tier).name, tierColor: tierMeta(r.tier).color,
             known, timesCooked: cookedMap.get(r.id) || 0,
+            // Bronze / silver / gold from cooking it (kitchen-mastery.js). Dishes only: a prep has no ladder.
+            mastery: r.kind === "dish" ? masteryFor(r.tier, cookedMap.get(r.id) || 0) : null,
             // Shown on a LOCKED card too: what it is, what it's for, and where to go looking.
             source: recipeSource(r),
             // A prep says exactly what it makes; a dish says which pool it rolls from. Either way there is no
@@ -1423,6 +1440,8 @@ export async function getKitchenState(buyerId) {
         // MEALS (meals.js): what you are eating now, and the dishes you could eat.
         meal: await activeMeal(buyerId).catch(() => null),
         table: await dishShelf(buyerId).catch(() => []),
+        // The Experiment Pot's notebook. Dynamic: kitchen-experiment.js imports this file for the pantry.
+        experiment: await import("@/lib/marketplace/kitchen-experiment.js").then((m) => m.experimentState(buyerId)).catch(() => null),
     };
 }
 
@@ -1493,7 +1512,7 @@ export async function cookRecipe(buyerId, recipeId, { quality = null, chain = 0 
     const rec = recipeById(recipeId);
     if (!rec) return { ok: false, error: "unknown_recipe" };
 
-    const knownRow = await db.queryOne(`SELECT recipe_id FROM mkt_recipe_known WHERE buyer_id = $1 AND recipe_id = $2`, [buyerId, recipeId]).catch(() => null);
+    const knownRow = await db.queryOne(`SELECT recipe_id, COALESCE(times_cooked, 0) AS times_cooked FROM mkt_recipe_known WHERE buyer_id = $1 AND recipe_id = $2`, [buyerId, recipeId]).catch(() => null);
     if (!knownRow) return { ok: false, error: "not_learned" };
 
     const row = await kitchenRow(buyerId);
@@ -1671,6 +1690,13 @@ export async function cookRecipe(buyerId, recipeId, { quality = null, chain = 0 
         let rung = rollOutcome.rung;
         // The Head Chef takes the consolation rung off your ladder entirely — a floor, never a jackpot.
         if (cookPowers.has("head_chef") && ladder.length > 1) rung = Math.max(1, rung);
+        // MASTERY (kitchen-mastery.js): each star on this dish lifts the floor one rung, stopping below the
+        // jackpot band. Stars are read from the count BEFORE this cook, so the cook that earns a star is not
+        // the one it pays out on.
+        const mStars = masteryFor(rec.tier, knownRow?.times_cooked || 0).stars;
+        const mFloor = masteryFloor(mStars, ladder.length);
+        const masteryLifted = mFloor > rung;
+        if (masteryLifted) rung = mFloor;
         const r = ladder[rung];
         const lbl = rewardLabel(r, {
             consumables: conSprites,
@@ -1770,7 +1796,7 @@ export async function cookRecipe(buyerId, recipeId, { quality = null, chain = 0 
             // `missedBand` is the near-miss: you cooked well enough to be in the running for the top rungs and
             // the roll went the other way. Sent so the reveal can SAY that, instead of showing a perfect
             // timing score beside a mid-ladder prize and leaving the player to conclude the ladder is broken.
-            reward: { ...lbl, kind: r.kind, rung: rung + 1, rungs: ladder.length,
+            reward: { ...lbl, kind: r.kind, rung: rung + 1, rungs: ladder.length, masteryLifted, masteryStars: mStars,
                 reachedBand: rollOutcome.reachedBand, missedBand: rollOutcome.missedBand,
                 bandChance: rollOutcome.chance || null },
             sprite: spriteMap[rec.id] || null, petXp: dishXp,
