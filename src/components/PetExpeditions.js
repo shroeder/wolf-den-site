@@ -10,6 +10,9 @@ import Coin from "@/components/Coin";
 
 const RARITY_COLOR = { common: "#b9c2b0", rare: "#7fb8ff", epic: "#c58cff", legendary: "#ffb347", mythic: "#37f5c0", ascendant: "#ff7a3c", eternal: "#ff5cc8", celestial: "#a7f0ff", primordial: "#fffdf0" };
 const ZONE_NAME = { fields: "The Far Fields", coast: "Driftwood Coast", mine: "The Old Workings" };
+// Borrowed from the site menu: the farm, fishing and the mine are exactly what each place yields.
+const ZONE_SPRITE = { fields: "/images/nav/farm.png", coast: "/images/nav/fishing.png", mine: "/images/nav/mining.png" };
+const FIND_WORD = { fields: "crops", coast: "fish", mine: "parts" };
 const CHEST_NAME = { wooden: "Wooden Chest", iron: "Iron Chest", gold: "Gold Chest" };
 const ERRORS = {
     no_slot: "Every slot is in use. Collect or wait for a trip to come back.",
@@ -18,6 +21,17 @@ const ERRORS = {
     not_lendable: "That pet isn't available to borrow any more.",
     nothing_ready: "Nothing is back yet.",
 };
+
+// What this pet brings back from the chosen place and trip length. Green when it is at home there.
+function Haul({ h, zone }) {
+    if (!h) return null;
+    return (
+        <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#f4ead2", display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}>
+            <span>{h.finds} {FIND_WORD[zone]}</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "#ffd75e" }}><Coin /> {h.gold.toLocaleString()}</span>
+        </div>
+    );
+}
 
 function fmtLeft(ms) {
     const s = Math.max(0, Math.ceil(ms / 1000));
@@ -99,7 +113,7 @@ export default function PetExpeditions({ onClose, onWallet }) {
                 <div style={{ padding: "14px 16px 10px", borderBottom: "1px solid rgba(255,255,255,0.1)", display: "flex", alignItems: "center", gap: 10 }}>
                     <strong style={{ fontSize: 17 }}>Expeditions</strong>
                     {data ? <span className="muted" style={{ fontSize: 12 }}>{trips.length} of {data.slots} out</span> : null}
-                    <button type="button" onClick={onClose} aria-label="Close" style={{ marginLeft: "auto", background: "none", border: "none", color: "inherit", fontSize: 22, cursor: "pointer", opacity: 0.7, lineHeight: 1 }}>×</button>
+                    <button type="button" onClick={onClose} style={{ marginLeft: "auto", background: "none", border: "none", color: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", opacity: 0.75 }}>Close</button>
                 </div>
 
                 <div style={{ overflowY: "auto", padding: "12px 16px 20px" }}>
@@ -167,10 +181,6 @@ export default function PetExpeditions({ onClose, onWallet }) {
 
                             <div style={{ marginTop: trips.length ? 14 : 0 }}>
                                 <strong style={{ fontSize: 14 }}>Send a pet</strong>
-                                <p className="muted" style={{ margin: "4px 0 10px", fontSize: 12.5 }}>
-                                    Any pet you own can go. Rarer and higher-level pets bring back more, and a pet at home in the place brings back half again.
-                                    Trips wait for you when they finish.
-                                </p>
                                 {free <= 0 ? (
                                     <div className="muted" style={{ fontSize: 12.5, padding: "6px 0 10px" }}>
                                         All {data.slots} slots are in use. Placing a Petting Stand on your farm adds a slot.
@@ -178,11 +188,16 @@ export default function PetExpeditions({ onClose, onWallet }) {
                                 ) : (
                                     <>
                                         <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                                            {(data.zones || []).map((z) => <button key={z.id} type="button" onClick={() => setZone(z.id)} style={chip(zone === z.id)}>{z.name}</button>)}
+                                            {(data.zones || []).map((z) => (
+                                                <button key={z.id} type="button" onClick={() => setZone(z.id)} style={{ ...chip(zone === z.id), display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                    <img src={ZONE_SPRITE[z.id]} alt="" width={20} height={20} style={{ objectFit: "contain" }} />{z.name}
+                                                </button>
+                                            ))}
                                         </div>
                                         <div className="muted" style={{ fontSize: 12, margin: "0 0 8px" }}>{(data.zones || []).find((z) => z.id === zone)?.blurb}</div>
                                         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-                                            {(data.durations || []).map((d) => <button key={d.hours} type="button" onClick={() => setHours(d.hours)} style={chip(hours === d.hours)}>{d.label}</button>)}
+                                            {(data.durations || []).map((d) => <button key={d.hours} type="button" onClick={() => setHours(d.hours)} style={chip(hours === d.hours)}>{d.label}{d.chest ? ` · ${d.chest}% chest` : ""}</button>)}
                                         </div>
                                         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
                                             <button type="button" onClick={() => setSource("mine")} style={chip(source === "mine")}>Your pets</button>
@@ -199,6 +214,7 @@ export default function PetExpeditions({ onClose, onWallet }) {
                                                             <div style={{ display: "flex", justifyContent: "center" }}><PetPic sprite={p.sprite} name={p.name} size={48} /></div>
                                                             <div style={{ fontWeight: 800, fontSize: 12, marginTop: 4, color: RARITY_COLOR[p.rarity] }}>{busy === `s${p.id}` ? "Sending…" : p.name}</div>
                                                             <div className="muted" style={{ fontSize: 11 }}>Lv{p.level}{p.home === zone ? " · at home" : ""}</div>
+                                                            <Haul h={p.haul?.[zone]?.[hours]} zone={zone} />
                                                         </button>
                                                     ))}
                                                 </div>
@@ -208,7 +224,7 @@ export default function PetExpeditions({ onClose, onWallet }) {
                                         ) : lend.length ? (
                                             <>
                                                 <p className="muted" style={{ margin: "0 0 8px", fontSize: 12 }}>
-                                                    Their pet earns half the XP and they get a cut of the gold. You keep everything it brings back.
+                                                    You keep the haul. Their pet gets half the XP and they get a cut of the gold.
                                                 </p>
                                                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 8 }}>
                                                     {lend.map((p) => (
@@ -220,6 +236,7 @@ export default function PetExpeditions({ onClose, onWallet }) {
                                                             <div style={{ fontWeight: 800, fontSize: 12, marginTop: 4, color: RARITY_COLOR[p.rarity] }}>{busy === `b${p.ownerId}` ? "Sending…" : p.name}</div>
                                                             <div className="muted" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.ownerName}</div>
                                                             <div className="muted" style={{ fontSize: 11 }}>Lv{p.level}{p.home === zone ? " · at home" : ""}</div>
+                                                            <Haul h={p.haul?.[zone]?.[hours]} zone={zone} />
                                                         </button>
                                                     ))}
                                                 </div>
@@ -227,9 +244,6 @@ export default function PetExpeditions({ onClose, onWallet }) {
                                         ) : <div className="muted" style={{ fontSize: 12.5 }}>Nobody has a pet out to lend right now.</div>}
                                     </>
                                 )}
-                            </div>
-                            <div className="muted" style={{ marginTop: 14, fontSize: 11.5, display: "flex", alignItems: "center", gap: 4 }}>
-                                <Coin /> Gold, XP and a chance at a chest on the longer trips, on top of what each place gives.
                             </div>
                         </>
                     ) : null}

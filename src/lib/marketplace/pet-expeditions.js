@@ -123,6 +123,21 @@ async function borrowable(buyerId) {
         });
 }
 
+// What a pet brings back on each trip: finds and gold, by the same formula claimExpeditions pays with (units and
+// gold are fixed by pet power; only WHICH crops, fish or parts is rolled). Sent per pet so the card shows the
+// number where the choice is made, and it moves when you change the place or the length.
+function haulFor(petId, level) {
+    const out = {};
+    for (const z of Object.keys(ZONES)) {
+        const power = petPower(petId, level, z);
+        out[z] = {};
+        for (const d of Object.values(DURATIONS)) {
+            out[z][d.hours] = { finds: Math.max(1, Math.round(d.units * power)), gold: mint(Math.round(d.gold * power), "pet_expedition") };
+        }
+    }
+    return out;
+}
+
 /** Everything the Expeditions screen shows: slots, trips out, pets at home, pets you could borrow. */
 export async function getExpeditions(buyerId) {
     if (!buyerId) return null;
@@ -166,17 +181,17 @@ export async function getExpeditions(buyerId) {
         .map((r) => {
             const def = collectibleById(r.pet_id);
             const level = petLevelForXp(r.xp, def.rarity);
-            return { id: r.pet_id, name: def.name, rarity: def.rarity, level, sprite: spriteFor(r.pet_id, level), home: homeZone(r.pet_id), away: away.has(r.pet_id) };
+            return { id: r.pet_id, name: def.name, rarity: def.rarity, level, sprite: spriteFor(r.pet_id, level), home: homeZone(r.pet_id), away: away.has(r.pet_id), haul: haulFor(r.pet_id, level) };
         })
         .sort((a, b) => (a.away - b.away) || (RARITY_RANK[b.rarity] || 0) - (RARITY_RANK[a.rarity] || 0) || b.level - a.level);
     const borrowOut = out.some((t) => t.borrowedFrom);
     return {
         slots, used: out.length,
         zones: Object.values(ZONES).map(({ id, name, blurb }) => ({ id, name, blurb })),
-        durations: Object.values(DURATIONS).map((d) => ({ hours: d.hours, label: d.label })),
+        durations: Object.values(DURATIONS).map((d) => ({ hours: d.hours, label: d.label, chest: d.chest ? Math.round(d.chest.chance * 100) : 0 })),
         trips: out, pets,
         borrowOut,
-        borrowable: lendable.map((b) => ({ ...b, sprite: spriteFor(b.petId, b.level), home: homeZone(b.petId) })),
+        borrowable: lendable.map((b) => ({ ...b, sprite: spriteFor(b.petId, b.level), home: homeZone(b.petId), haul: haulFor(b.petId, b.level) })),
     };
 }
 

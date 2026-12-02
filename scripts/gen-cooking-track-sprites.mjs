@@ -10,8 +10,13 @@
 // House rule: never ask for outlines-as-rims, sticker edges or drop shadows — they bake a white halo into the
 // cutout that then has to be stripped. Bold INK CONTOUR is the wanted look; a die-cut border is not.
 import fs from "node:fs";
+import { register } from "node:module";
 import sharp from "sharp";
 import "./lib/ai-trace.mjs"; // every OpenAI call in this script lands in the AI Costs history
+
+// The model comes from the app (gpt-image-1 is retired). Medium; never high.
+register("./lib/app-loader.mjs", import.meta.url);
+const { IMAGE_MODEL } = await import("@/lib/marketplace/image-model.js");
 
 const props = fs.readFileSync("C:/Users/Luke/Projects/accounting_app/local.properties", "utf8");
 const key = props.match(/OPENAI_API_KEY=(.+)/)?.[1]?.trim();
@@ -35,7 +40,8 @@ const ASSETS = [
     // ── VIEW TABS ──
     { file: "tab-recipes.png", prompt: `An open COOKBOOK with a warm parchment page, a ribbon bookmark and a small sprig of rosemary resting on it. Pages show only abstract squiggles suggesting handwriting — absolutely NO real letters, NO readable words. ${BASE}` },
     { file: "tab-pantry.png", prompt: `A glass PRESERVE JAR with a cloth-covered lid tied with twine, packed with colourful pickled vegetables. Homely larder storage. ${BASE}` },
-    { file: "tab-upgrades.png", prompt: `A sturdy kitchen UPGRADE tool — a brass and copper cooking thermometer-and-whisk crossed together, gleaming, clearly "make the kitchen better". ${BASE}` },
+    { file: "tab-experiment.png", prompt: `A small round COPPER POT bubbling over with a swirling PURPLE brew, three different ingredients tumbling into it from above — a carrot, a little fish and a pinch of golden spice — sparks of curiosity rising with the steam. Reads as "try something new". ${BASE}` },
+    { file: "tab-upgrades.png",prompt: `A sturdy kitchen UPGRADE tool — a brass and copper cooking thermometer-and-whisk crossed together, gleaming, clearly "make the kitchen better". ${BASE}` },
 ];
 
 // gpt-image-1 returns a 1024² PNG at ~1.5MB. These render at ~22px, so ship them at 256 like every other
@@ -57,7 +63,7 @@ for (const a of ASSETS) {
     const resp = await fetch("https://api.openai.com/v1/images/generations", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: "gpt-image-1", prompt: a.prompt, size: "1024x1024", background: "transparent", output_format: "png", quality: "low", n: 1 }),
+        body: JSON.stringify({ model: IMAGE_MODEL, prompt: a.prompt, size: "1024x1024", background: "transparent", output_format: "png", quality: "medium", n: 1 }),
     });
     if (!resp.ok) {
         console.log(`FAILED ${a.file}: OpenAI ${resp.status} ${(await resp.text()).slice(0, 200)}`);

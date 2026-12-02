@@ -413,7 +413,7 @@ export default function CookingClient({ initial }) {
             <div className="ck-viewtabs">
                 {[["recipes", "/images/cooking/tab-recipes.png", "Recipes"],
                   ["table", "/images/cooking/dish.png", "Table"],
-                  ["experiment", "/images/cooking/dish.png", "Experiment"],
+                  ["experiment", "/images/cooking/tab-experiment.png", "Experiment"],
                   ["pantry", "/images/cooking/tab-pantry.png", "Pantry"],
                   ["upgrades", "/images/cooking/tab-upgrades.png", "Upgrades"]].map(([k, icon, label]) => (
                     <button key={k} type="button" className={`ck-viewtab${view === k ? " is-on" : ""}`} onClick={() => setView(k)}>
@@ -445,9 +445,7 @@ export default function CookingClient({ initial }) {
             <section className="card" hidden={view !== "experiment"}>
                 <div className="ck-sec">The Experiment Pot <span className="muted">· {s.experiment?.found || 0}/{s.experiment?.total || 12} secret recipes found</span></div>
                 <p className="ck-cooks-note" style={{ textAlign: "left", margin: "4px 0 10px" }}>
-                    Twelve recipes aren&rsquo;t in any book. Each one is three ingredients. Put any three different ones
-                    in the pot, one of each. Get it right and you learn the recipe. Get it wrong and you get a Mystery
-                    Stew for your pet, and the pot tells you how close you were.
+                    Three different ingredients, one of each. The right three teach you a secret recipe.
                 </p>
                 <div className="ck-pot">
                     {[0, 1, 2].map((i) => {
@@ -503,8 +501,7 @@ export default function CookingClient({ initial }) {
             <section className="card" hidden={view !== "table"}>
                 <div className="ck-sec">The Table <span className="muted">· eat what you cook</span></div>
                 <p className="ck-cooks-note" style={{ textAlign: "left", margin: "4px 0 10px" }}>
-                    Eat a dish for a boost somewhere else in the Den. One meal at a time: eating another replaces it.
-                    Better dishes are stronger and last longer. A dish you eat is not fed to a pet.
+                    One meal at a time. Eating another replaces it.
                 </p>
                 {(s.table || []).length ? (
                     <div className="ck-table">

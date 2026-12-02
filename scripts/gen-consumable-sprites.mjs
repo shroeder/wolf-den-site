@@ -10,6 +10,7 @@
 // cutout. Bold INK CONTOUR is the wanted look. And nothing that invites lettering: a labelled bottle or an
 // unfurled scroll comes back with misspelled words printed on it.
 import fs from "node:fs";
+import { register } from "node:module";
 import sharp from "sharp";
 import { neon } from "@neondatabase/serverless";
 import { put } from "@vercel/blob";
@@ -24,6 +25,10 @@ if (!OPENAI_KEY) throw new Error("no OPENAI_API_KEY");
 if (!DB_URL) throw new Error("no DATABASE_URL");
 if (!BLOB_TOKEN) throw new Error("no BLOB_READ_WRITE_TOKEN");
 const sql = neon(DB_URL);
+
+// The model comes from the app, never retyped here — gpt-image-1 is retired and answers "does not exist".
+register("./lib/app-loader.mjs", import.meta.url);
+const { IMAGE_MODEL } = await import("@/lib/marketplace/image-model.js");
 
 const BASE =
     "cel-shaded cartoon game asset, bold clean dark ink contours and rich saturated color, mobile RPG art style, "
@@ -77,7 +82,9 @@ const SUBJECTS = {
     hw_whetstone: "A rectangular dark-grey WHETSTONE block with worn rounded corners and a honed groove down its face, bound at one end with a strip of black leather, a line of orange ember-light burning along its sharpened edge and a wisp of smoke curling off it",
     hw_soul_cake: "A small round spiced SOUL CAKE — a golden-brown baked bun dusted with sugar, plump dark currants pressed into the top in a simple cross shape, one bite of warm crumb showing at its edge",
     hw_black_almanac: "A thick CLOSED BOOK bound in cracked black leather, held shut by two tarnished brass clasps, its page edges stained dark and gilded, a faint violet glow leaking from between the pages. Firmly closed — no open pages, no visible writing surface",
-    delve_second_descent: "A heavy antique BRASS KEY, warm golden metal with dark tarnish in the crevices, its bow a circle of four interlocking rings and its bit cut with four distinct wards, bright cyan light burning in the cuts and along the shaft, strong highlights down one edge, older than any lock still standing",
+    // From the Kitchen's Experiment Pot when the three ingredients were wrong.
+    mystery_stew: "A chunky clay STEW POT, glazed brown with a chipped rim, brimming with a thick murky green-brown stew, odd chunks of vegetable and a single fish tail poking out of it, one fat bubble bursting on the surface and a curl of steam rising",
+    delve_second_descent:"A heavy antique BRASS KEY, warm golden metal with dark tarnish in the crevices, its bow a circle of four interlocking rings and its bit cut with four distinct wards, bright cyan light burning in the cuts and along the shaft, strong highlights down one edge, older than any lock still standing",
 };
 
 const argv = process.argv.slice(2);
@@ -88,10 +95,16 @@ const only = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && argv[i - 1]
 // Every consumable so far was drawn at "low" and they hold up at 256px, so that stays the default — passing
 // --quality medium is for the handful of pieces where the extra facet detail is the point.
 const qAt = argv.indexOf("--quality");
-const QUALITY = qAt > -1 ? String(argv[qAt + 1] || "low") : "low";
+// Medium by default now: on the house model it costs less than gpt-image-1's low did. NEVER high.
+const QUALITY = qAt > -1 && argv[qAt + 1] === "low" ? "low" : "medium";
 const rows = await sql`SELECT consumable_id FROM mkt_consumable_sprite`;
 const have = new Set(rows.map((r) => r.consumable_id));
 const todo = (only.length ? only : Object.keys(SUBJECTS)).filter((id) => only.length || !have.has(id));
+// Three a run, at most.
+if (todo.length > 3) {
+    console.log(`${todo.length} to draw; this draws at most 3 a run. Name up to three: ${todo.join(" ")}`);
+    process.exit(1);
+}
 
 console.log(`Generating ${todo.length} consumable sprite(s)…`);
 const shrink = (buf) => sharp(buf).resize(256, 256, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
@@ -103,7 +116,7 @@ for (const id of todo) {
     const resp = await fetch("https://api.openai.com/v1/images/generations", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${OPENAI_KEY}` },
-        body: JSON.stringify({ model: "gpt-image-1", prompt: `${subject}. ${BASE}`, size: "1024x1024", background: "transparent", output_format: "png", quality: QUALITY, n: 1 }),
+        body: JSON.stringify({ model: IMAGE_MODEL, prompt: `${subject}. ${BASE}`, size: "1024x1024", background: "transparent", output_format: "png", quality: QUALITY, n: 1 }),
     });
     if (!resp.ok) { console.log(`  FAILED ${id}: ${resp.status} ${(await resp.text()).slice(0, 140)}`); continue; }
     const b64 = (await resp.json())?.data?.[0]?.b64_json;

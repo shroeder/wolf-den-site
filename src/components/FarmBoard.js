@@ -72,7 +72,7 @@ export default function FarmBoard({ onClose, onWallet }) {
                         {tab === "orders" && data?.resetInSecs != null
                             ? <span className="muted" style={{ marginLeft: "auto", fontSize: 12 }}>New orders in {fmtLeft(data.resetInSecs)}</span>
                             : tab === "almanac" && alm ? <span className="muted" style={{ marginLeft: "auto", fontSize: 12 }}>{alm.found} of {alm.total} bred</span> : <span style={{ marginLeft: "auto" }} />}
-                        <button type="button" onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", color: "inherit", fontSize: 22, cursor: "pointer", opacity: 0.7, lineHeight: 1 }}>×</button>
+                        <button type="button" onClick={onClose} style={{ background: "none", border: "none", color: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", opacity: 0.75 }}>Close</button>
                     </div>
                     <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
                         {[["orders", "Orders"], ["almanac", "Almanac"]].map(([k, label]) => (
@@ -135,8 +135,7 @@ export default function FarmBoard({ onClose, onWallet }) {
                     {data && tab === "almanac" ? (
                         <>
                             <p className="muted" style={{ margin: "0 0 10px", fontSize: 12.5 }}>
-                                Grow two parents at the same time. Harvesting either one while the other is still planted can crossbreed a new seed.
-                                More plots of the partner crop raise the odds, and so does Seed Luck.
+                                Grow both parents at once, then harvest one while the other is still planted. More of the partner crop, better odds.
                             </p>
                             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
                                 {(alm?.entries || []).map((e) => (
@@ -146,7 +145,10 @@ export default function FarmBoard({ onClose, onWallet }) {
                                             {e.found && e.sprite
                                                 // eslint-disable-next-line @next/next/no-img-element
                                                 ? <img src={e.sprite} alt={e.name} width={56} height={56} style={{ objectFit: "contain" }} />
-                                                : <span aria-hidden="true" style={{ width: 56, height: 56, borderRadius: 12, background: "rgba(255,255,255,0.06)", display: "grid", placeItems: "center", fontWeight: 900, fontSize: 22, color: "rgba(255,255,255,0.35)" }}>?</span>}
+                                                : <span style={{ display: "inline-flex", alignItems: "center", gap: 2, opacity: 0.85 }}>
+                                                    <CropChip sprite={e.parents[0].sprite} name={e.parents[0].name} size={40} />
+                                                    <CropChip sprite={e.parents[1].sprite} name={e.parents[1].name} size={40} />
+                                                </span>}
                                         </div>
                                         <div style={{ textAlign: "center", fontWeight: 800, fontSize: 13, marginTop: 6, color: e.found ? RARITY_COLOR[e.rarity] : "rgba(255,255,255,0.55)" }}>
                                             {e.found ? e.name : `Unknown ${e.rarity}`}
