@@ -155,7 +155,18 @@ export async function contributeToProject(buyerId, projectId, amount) {
     const credited = (await hasPower(buyerId, "patron_of_works")) ? amt * 2 : amt;
     await logCoin(buyerId, -amt, "town_project", { balanceAfter: paid.gold, meta: { project: projectId } }).catch(() => {});
     await db.query(`INSERT INTO mkt_town_project_gift (project_id, buyer_id, amount) VALUES ($1, $2, $3)`, [projectId, buyerId, credited]).catch(() => {});
+    const { level, goldIn, leveledTo } = await bankToProject(projectId, credited);
+    await trackActivity(buyerId, "town_contribute", { project: projectId, amount, level, leveledTo }).catch(() => {});
+    return { ok: true, gold: Number(paid.gold), project: projectId, level, goldIn, leveledTo };
+}
 
+/**
+ * Put `credited` gold into a project and level it as many times as that now affords. The one way progress lands
+ * on a project — a member's gift and a filled town commission both come through here.
+ */
+export async function bankToProject(projectId, credited) {
+    const def = PROJECT_BY_ID[projectId];
+    if (!def) return { level: 0, goldIn: 0, leveledTo: null };
     // Bank the gold, then level up as many times as it now affords (atomic-ish read/modify/write on one row).
     let row = await db.queryOne(
         `INSERT INTO mkt_town_project (project_id, level, gold_in, updated_at) VALUES ($1, 0, $2, NOW())
@@ -175,8 +186,16 @@ export async function contributeToProject(buyerId, projectId, amount) {
         await db.query(`UPDATE mkt_town_project SET level = $2, gold_in = $3 WHERE project_id = $1`, [projectId, level, goldIn]).catch(() => {});
         invalidateTownBonuses();
     }
-    await trackActivity(buyerId, "town_contribute", { project: projectId, amount, level, leveledTo }).catch(() => {});
-    return { ok: true, gold: Number(paid.gold), project: projectId, level, goldIn, leveledTo };
+    return { level, goldIn, leveledTo };
+}
+
+/** One project's name, level and next-level cost — for a commission card saying what it builds. */
+export async function projectSummary(projectId) {
+    const def = PROJECT_BY_ID[projectId];
+    if (!def) return null;
+    const levels = await projectLevels();
+    const level = levels[def.id]?.level || 0;
+    return { id: def.id, name: def.name, level, maxed: level >= def.maxLevel, cost: projectCost(def, level), goldIn: levels[def.id]?.goldIn || 0 };
 }
 
 // Has this member already tossed their coin in the Wishing Well today? (day boundary = America/Chicago, matching

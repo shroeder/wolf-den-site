@@ -17,6 +17,7 @@ import { STAT_META, statParts, describeSea, describeFarm } from "@/lib/marketpla
 import { useVisiblePoll } from "@/lib/use-visible-poll.js";
 import NoticeBody from "@/components/NoticeBody";
 import Coin from "@/components/Coin";
+import TownCommissions from "@/components/TownCommissions";
 import Glyph from "@/components/Glyph";
 
 // ── THE WOLF DEN TOWN — side-scrolling social plaza ───────────────────────────────────────────────────────
@@ -3956,6 +3957,9 @@ export default function TownClient({ initial, frozen = false, halloween = false,
                             </div>
                             {otherList.length === 0 ? <p className="muted" style={{ fontSize: "0.8rem", margin: "8px 2px 0" }}>Just you around the Den right now — the plaza fills up as members come online.</p> : null}
                         </div>
+
+                        {/* Goods for the town, this week. Mounted only while the Hall is open, so it reads once per visit. */}
+                        <TownCommissions />
 
                         {projects.length ? (
                             <div className="tw-board-section">

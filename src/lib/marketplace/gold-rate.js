@@ -80,6 +80,8 @@ const MINT_REASONS = new Set([
     // Town Orders on the farm (farm-orders.js), declared the day it shipped. Not heavy: three a day per member.
     "farm_order",
     "pet_expedition",
+    // Town commissions (town-commissions.js): goods handed to the town, paid at their base value.
+    "town_commission",
 ]);
 
 // -- AND WHY THE GAMBLING PAYOUTS ARE NOT IN THAT LIST ------------------------------------------------------
