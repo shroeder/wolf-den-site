@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "town-commissions",
+        date: "2026-12-03",
+        tag: "new",
+        title: "Town commissions",
+        blurb: "The town needs more than gold now. Every week, Town Hall posts three commissions asking for goods: crops from your farm, fish, ore from the mine, or forge parts. Each one builds a town project. You get paid for everything you hand over, and nobody can give more than a quarter of one, so it takes a few of us to fill it. When a commission fills, its project jumps a big step toward its next level, everyone who helped gets an iron chest, and whoever gave the most gets a gold chest. There are badges for helping fill one and for being the top giver. Open Town Hall from the plaza to see this week's.",
+        href: "/marketplace/town",
+    },
+    {
         key: "boss-weak-points-phases-relics",
         date: "2026-12-02",
         tag: "new",

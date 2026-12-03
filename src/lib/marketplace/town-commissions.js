@@ -81,6 +81,9 @@ function unitValue(kind, ref) {
     return 0;
 }
 
+/** What one unit actually pays a giver, after the gold mint rate. */
+const payPerUnit = (kind, ref) => mint(unitValue(kind, ref), "town_commission");
+
 function goodMeta(kind, ref, sprites = {}) {
     if (kind === "crop") return { name: SEEDS[ref]?.name || ref, sprite: sprites[`crop:${ref}`] || null };
     if (kind === "fish") return { name: fishById(ref)?.name || ref, sprite: `/images/fish/${ref}.png` };
@@ -177,7 +180,7 @@ export async function townCommissionsState(buyerId) {
         out.push({
             slot: Number(r.slot), kind: r.kind, ref: r.ref, name: meta.name, sprite: meta.sprite,
             need, have: Number(r.have), filled: Boolean(r.filled_at),
-            perUnit: unitValue(r.kind, r.ref), cap,
+            perUnit: payPerUnit(r.kind, r.ref), cap,
             worth: Number(r.worth),
             // What the fill is worth to the project, as the share of its next level a member can picture.
             worthPct: p?.cost ? Math.min(100, Math.round((Number(r.worth) / p.cost) * 100)) : null,
@@ -217,7 +220,8 @@ export async function giveToCommission(buyerId, slot, qty) {
     ).catch(() => null);
     if (!moved) { await returnGood(buyerId, c.kind, c.ref, n); return { ok: false, error: "try_again" }; }
 
-    const gold = mint(n * unitValue(c.kind, c.ref), "town_commission");
+    // Per unit, then times n, so the card's "each" and the payout are the same number.
+    const gold = n * payPerUnit(c.kind, c.ref);
     const paid = gold > 0 ? await db.queryOne(`UPDATE mkt_buyer SET gold = gold + $2 WHERE id = $1 RETURNING gold`, [buyerId, gold]).catch(() => null) : null;
     if (gold > 0) await logCoin(buyerId, gold, "town_commission", { balanceAfter: paid?.gold, meta: { week, slot: Number(c.slot), kind: c.kind, ref: c.ref, qty: n } }).catch(() => {});
     await db.query(
