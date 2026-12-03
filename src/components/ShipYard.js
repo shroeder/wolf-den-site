@@ -53,7 +53,9 @@ const Icon = ({ name, className }) => {
 const TRACK_ART = { guns: "guns", gunnery: "gunnery", hull: "hull", cunning: "cunning" };
 
 export function Track({ t, purse, gold, busy, onBuy }) {
-    const afford = t.cost != null && (t.currency === "gold" ? (gold ?? 0) : purse) >= t.cost;
+    // A banked free upgrade (Cunning only: it is the one track here that goes through buyUpgrade).
+    const free = (t.freeLeft || 0) > 0;
+    const afford = free || (t.cost != null && (t.currency === "gold" ? (gold ?? 0) : purse) >= t.cost);
     const art = TRACK_ART[t.key];
     return (
         <div className="sby-track">
@@ -71,6 +73,8 @@ export function Track({ t, purse, gold, busy, onBuy }) {
             </div>
             {t.maxed ? (
                 <button type="button" className="sby-buy is-maxed" disabled>Maxed</button>
+            ) : free ? (
+                <button type="button" className="sby-buy is-gold" disabled={busy} onClick={() => onBuy(t)}>Free ({t.freeLeft} left)</button>
             ) : (
                 <button type="button" className={`sby-buy${t.currency === "gold" ? " is-gold" : ""}`}
                     disabled={busy || !afford} onClick={() => onBuy(t)}

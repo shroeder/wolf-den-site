@@ -2674,6 +2674,8 @@ function combatView(row, boatLevel, consumableArt = {}, gunDeck = null, pieceSho
                     level, max: MAX_RAID_LEVEL, maxed: level >= MAX_RAID_LEVEL,
                     cost: level >= MAX_RAID_LEVEL ? null : boatUpgradeCost(level),
                     effect: `${raidDodgePct(level)}% free`,
+                    // It goes through buyUpgrade, so a banked Grove upgrade pays for it before any gold does.
+                    freeLeft: Math.max(0, Number(row?.free_upgrades) || 0),
                 };
             })(),
         ],
