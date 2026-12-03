@@ -1211,6 +1211,7 @@ export default function SailingClient({ initial, hero, pet, captain, halloween =
                                 <b>{u.now}{u.data.maxed ? "" : <> → <span className="sail-upg-next">{u.next}</span></>}</b>
                             </div>
                             {u.data.maxed ? <button className="pill" disabled>✓ Maxed</button>
+                                : state.freeUpgrades > 0 ? <button className="btn-ghost sail-upg-buy" disabled={busy} onClick={() => buyUpgrade(u.action, u.action)}>Free ({state.freeUpgrades} left)</button>
                                 : state.gold < u.data.cost ? <CoinCta price={u.data.cost} have={state.gold} className="sail-upg-cta" />
                                     : <button className="btn-ghost sail-upg-buy" disabled={busy} onClick={() => buyUpgrade(u.action, u.action)}><Coin /> {u.data.cost.toLocaleString()}</button>}
                         </div>
@@ -1386,6 +1387,7 @@ export default function SailingClient({ initial, hero, pet, captain, halloween =
                                 <b>{u.now}{u.data?.maxed ? "" : <> → <span className="sail-upg-next">{u.next}</span></>}</b>
                             </div>
                             {u.data?.maxed ? <button className="pill" disabled>✓ Maxed</button>
+                                : state.freeUpgrades > 0 ? <button className="btn-ghost sail-upg-buy" disabled={busy} onClick={() => buyUpgrade(`dig:${u.track}`, "upgrade_dig", { track: u.track })}>Free ({state.freeUpgrades} left)</button>
                                 : state.gold < (u.data?.cost || 0) ? <CoinCta price={u.data?.cost || 0} have={state.gold} className="sail-upg-cta" />
                                     : <button className="btn-ghost sail-upg-buy" disabled={busy} onClick={() => buyUpgrade(`dig:${u.track}`, "upgrade_dig", { track: u.track })}><Coin /> {(u.data?.cost || 0).toLocaleString()}</button>}
                         </div>
@@ -1462,7 +1464,8 @@ export default function SailingClient({ initial, hero, pet, captain, halloween =
                                         {u.maxed ? "" : <> → <span className="sail-upg-next">{u.kind === "pct" ? `+${Math.round(u.valueNext * 100)}%` : `+${u.valueNext}`}</span></>}</b>
                                 </div>
                                 {u.maxed ? <button className="pill" disabled>✓ Max</button>
-                                    : state.gold < u.cost ? <CoinCta price={u.cost} have={state.gold} className="sail-upg-cta" />
+                                    : state.freeUpgrades > 0 ? <button className="btn-ghost sail-upg-buy" disabled={busy} onClick={() => buyUpgrade(`fish:${u.id}`, "upgrade_fishing", { track: u.id })}>Free ({state.freeUpgrades} left)</button>
+                                : state.gold < u.cost ? <CoinCta price={u.cost} have={state.gold} className="sail-upg-cta" />
                                         : <button className="btn-ghost sail-upg-cta" disabled={busy} onClick={() => buyUpgrade(`fish:${u.id}`, "upgrade_fishing", { track: u.id })}><Coin /> {u.cost.toLocaleString()}</button>}
                             </div>
                         ))}

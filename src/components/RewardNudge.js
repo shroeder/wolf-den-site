@@ -105,7 +105,10 @@ export default function RewardNudge() {
     if (isImmersivePath(pathname)) return null;
     if (!data || !data.authed) return null;
 
-    const hasProgress = !data.maxed && data.label;
+    // Past the last track unlock (level 100) there is no reward to point at, but levels run on to 200, so the
+    // strip keeps the level and the XP to the next one. Only a member at the real cap gets nothing.
+    const hasProgress = Boolean(data.level) && (Boolean(data.label) || data.xpToGo > 0);
+    const nextName = data.label || `Level ${(data.level || 0) + 1}`;
 
     return (
         <>
@@ -141,9 +144,9 @@ export default function RewardNudge() {
                     </Link>
                 ) : null}
                 {hasProgress ? (
-                    <Link href="/marketplace/track" className="reward-nudge" aria-label={`Level ${data.level} — ${data.xpToGo} XP to your next unlock, ${data.label}`}>
+                    <Link href="/marketplace/track" className="reward-nudge" aria-label={`Level ${data.level} — ${data.xpToGo} XP to ${nextName}`}>
                         {data.level ? <span className="reward-nudge-lv">Lv {data.level}</span> : null}
-                        <span className="reward-nudge-bar" title={`Next: ${data.label}`}><span style={{ width: `${data.pct}%` }} /></span>
+                        <span className="reward-nudge-bar" title={`Next: ${nextName}`}><span style={{ width: `${data.pct}%` }} /></span>
                         <span className="reward-nudge-togo">{data.icon ? <span className="reward-nudge-next" aria-hidden="true"><Glyph value={data.icon} /></span> : null}{data.xpToGo.toLocaleString()} XP →</span>
                     </Link>
                 ) : null}

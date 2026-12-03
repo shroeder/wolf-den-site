@@ -1257,6 +1257,9 @@ function decorate(row, chestArt = {}, bonusWaves = 0, raidSetBonus = 0, angling 
             floorTier: Object.keys(o.frag)[0],
         })),
         digRefill: { amount: DIG_REFILL, cost: digRefillCost(row?.dig_state?.refills || 0) },
+        // Banked free upgrades (a Grove boss drop). buyUpgrade spends one before any gold on a boat, dig or Rail
+        // track, so the buttons have to say so: without this a member's upgrades just silently cost nothing.
+        freeUpgrades: Math.max(0, Number(row?.free_upgrades) || 0),
         // The boat's FOUR travel/loot levers — all boat-exclusive. Each carries its per-level effect + current/next value.
         speed: {
             level: speedLevel, max: MAX_SPEED_LEVEL, cost: boatUpgradeCost(speedLevel), maxed: speedLevel >= MAX_SPEED_LEVEL,
@@ -2248,7 +2251,8 @@ export const fishRecords = async (buyerId) => {
     // species list; the top-catch board ranks real rows and needs telling.
     const { hiddenRefsFor } = await import("@/lib/marketplace/locked-content.js");
     const hidden = await hiddenRefsFor(buyerId).catch(() => null);
-    const [records, top] = await Promise.all([denFishRecords(), denTopCatches(25, hidden)]);
+    const deep = await hasUnlock(buyerId, "fish_deep").catch(() => false);
+    const [records, top] = await Promise.all([denFishRecords({ deep }), denTopCatches(25, hidden)]);
     return { records, top };
 };
 

@@ -1536,7 +1536,7 @@ export async function denTopCatches(limit = 25, hidden = null) {
 
 // ── THE RECORD BOARD ─────────────────────────────────────────────────────────────────────────────────────────
 // Biggest of every species anyone in the Den has ever landed. This is the leaderboard the log is chasing.
-export async function denFishRecords() {
+export async function denFishRecords({ deep = false } = {}) {
     const rows = await db.query(
         `SELECT DISTINCT ON (c.species) c.species, c.lb, c.caught_at,
                 COALESCE(NULLIF(b.display_name, ''), b.alias) AS who, b.alias
@@ -1552,7 +1552,9 @@ export async function denFishRecords() {
     // The deep six are still absent, and that is not an oversight: this board is public, and a public page
     // listing species only a Counter customer can reach is the leak the whole DEEP_FISH split exists to stop.
     const season = HALLOWEEN_FISH.filter((f) => HALLOWEEN_PUBLIC || byId.has(f.id));
-    return [...FISH, ...season].map((f) => {
+    // A member who owns the charts DOES know the deep six exist, so their board lists them: the same table
+    // their log is built from (fishTableFor), never a filtered full list.
+    return [...fishTableFor(deep), ...season].map((f) => {
         const r = byId.get(f.id);
         return {
             id: f.id, name: f.name, emoji: f.emoji, rarity: f.rarity, max: f.lb[1],
