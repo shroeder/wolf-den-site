@@ -21,6 +21,9 @@ import { useCallback, useRef, useState } from "react";
 // handler would plainly be missing — state that nobody reads is invisible at every site at once. It also
 // takes the routing out of an effect: setState inside an effect body is a cascading render and the lint
 // says so, which is the same complaint from the other end.
+// Long enough for a cold function and a slow phone, short enough that nobody reaches for the app switcher.
+const TIMEOUT_MS = 12_000;
+
 export function useColiseum({ onChanged, onResult } = {}) {
     const [run, setRun] = useState(null);        // { map, plan } while a run is live
     const [chests, setChests] = useState([]);
@@ -51,12 +54,30 @@ export function useColiseum({ onChanged, onResult } = {}) {
     // sign was three "Load failed" rows in mkt_client_error.
     //
     // Every failure is a value now. Nothing above this has to know a fetch can reject.
+    // ── ⚠️ AND A REQUEST THAT NEVER ANSWERS IS A FAILURE TOO ──────────────────────────────────────
+    // The catch above handles a fetch that REJECTS. It does nothing about one that simply never comes
+    // back, and on a phone that is the commoner case: the request lands, the server acts, and the answer
+    // is lost on the way home. fetch has no timeout of its own, so the await sat for ever.
+    //
+    //   rlindahl20,  2026-12-06: "Every time it takes my token and freezes"
+    //   Mama G,      2026-12-06: "it seems to freeze up when I try to 'claim token' but when I reload
+    //                             and go in it brings me to the battle"
+    //   GrayKitsune, 2026-12-06: "had to close app on phone and re open it" after clearing all 12
+    //
+    // Three moments, one shape: the server rows show the thing happened (key spent, token granted, run
+    // settled) and nothing was logged, because a hang throws nothing. A start that hung left `busy` true
+    // and the marshal disabled; a settle that hung never reached setRun(null), so the player stood in an
+    // empty arena with the clock stopped. Every call is cut off at TIMEOUT_MS now and comes back as
+    // `offline`, which every caller already handles, and every action it can cut off is safe to send
+    // again: the daily is idempotent by date, settle by run ordinal, and start resumes the run a lost
+    // answer already paid for (startRun).
     const post = useCallback(async (body) => {
         try {
             const r = await fetch("/api/marketplace/grove/coliseum", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(body),
+                signal: AbortSignal.timeout(TIMEOUT_MS),
             });
             const j = await r.json().catch(() => null);
             if (j) return j;
@@ -76,20 +97,35 @@ export function useColiseum({ onChanged, onResult } = {}) {
     // It returns the FRESH STATE, not just ok. The caller has a copy of this map's coliseum card on
     // screen, and without the new keys/dailyReady the button re-offers a key you have already taken and
     // the card still reads none — which is the bug the old call had to fix with a second refresh.
+    const getState = useCallback((map) => fetch(`/api/marketplace/grove/coliseum?map=${map}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+        .then((x) => x.json()).catch(() => null), []);
+
     const takeKey = useCallback(async (map) => {
         const j = await post({ action: "daily", map });
-        if (!j?.ok) return { ok: false, error: j?.error || "no_key" };
-        const r = await fetch(`/api/marketplace/grove/coliseum?map=${map}`)
-            .then((x) => x.json()).catch(() => null);
+        if (!j?.ok && !j?.offline) return { ok: false, error: j?.error || "no_key" };
+        // ⚠️ AN UNANSWERED CLAIM IS READ BACK, NOT REPORTED AS REFUSED. The token may well have been
+        // granted (Mama G's was: she reloaded and walked straight in), so the server's state decides.
+        const r = await getState(map);
         onChanged?.();
+        if (!j?.ok) {
+            const got = Boolean(r?.state && !r.state.dailyReady);
+            return got ? { ok: true, state: r.state } : { ok: false, offline: true, error: "offline", state: r?.state || null };
+        }
         return { ok: true, state: r?.state || null };
-    }, [post, onChanged]);
+    }, [post, getState, onChanged]);
 
     const start = useCallback(async (map) => {
         if (busy || run) return;
         setBusy(true);
         try {
-            const j = await post({ action: "start", map });
+            // Retried like the settle, and safe to retry for the same reason: an attempt whose answer was
+            // lost already spent the key, and startRun hands that run back rather than charging again.
+            let j = null;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                j = await post({ action: "start", map });
+                if (j?.ok || !j?.offline) break;
+                await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+            }
             if (j?.ok) {
                 settledRef.current = false;
                 // The ordinal rides along so the settle can be retried without paying twice.
@@ -158,11 +194,11 @@ export function useColiseum({ onChanged, onResult } = {}) {
             });
             // Fetch the chests back rather than trusting the settle's own list — the ids are what the
             // open needs, and only the server knows them.
-            const r = await fetch(`/api/marketplace/grove/coliseum?map=${run.map}`).then((x) => x.json()).catch(() => null);
+            const r = await getState(run.map);
             setChests(r?.chests || []);
         }
         onChanged?.();
-    }, [run, post, onChanged, onResult]);
+    }, [run, post, getState, onChanged, onResult]);
 
     const open = useCallback(async (chestId) => {
         // Marked opening immediately: the round trip is long enough that a chest still looking shut is a

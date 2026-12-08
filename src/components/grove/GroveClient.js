@@ -492,7 +492,8 @@ export default function GroveClient({ initial, initialView = null, initialTown =
         if (j?.state) {
             setSession((prev) => (prev ? { ...prev, coliseum: { ...prev.coliseum, ...j.state } } : prev));
         }
-        return Boolean(j?.ok);
+        // null = the server never answered, which the card must not word as "you already took it".
+        return j?.offline ? null : Boolean(j?.ok);
     }, [col]);
 
     // ── ENTER A ZONE ────────────────────────────────────────────────────────────────────────────────

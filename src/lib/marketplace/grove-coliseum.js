@@ -29,11 +29,33 @@ const centralDay = (d = new Date()) =>
  * on a bad run and keep the key, which makes the clock advisory. The conditional update is the lock, the same
  * shape as the casino stake.
  */
+const RESUME_MS = 90_000;
+
 export async function startRun(buyerId, mapN) {
     // ⚠️ `runs` COMES BACK, AND IT IS THE RUN'S NAME. The settle is retried on a network failure now
     // (members were losing keys to a dropped request), and settleRun pays chests every time it is
     // called — so a retry has to be able to say WHICH run it is settling. The counter this already
     // kept is that identity; nothing new had to be minted.
+    //
+    // ── ⚠️ A START WHOSE ANSWER NEVER ARRIVED IS RESUMED, NOT CHARGED AGAIN ──────────────────────────
+    // rlindahl20, 2026-12-06: "Every time it takes my token and freezes." Their rows said it exactly:
+    // maps 2 and 3 each had runs = 1, settled_run = 0, best_wave 0 and no run_end telemetry. The UPDATE
+    // below landed, the key was spent, and the phone never heard back, so no run ever began on screen.
+    // Nine other members carried the same row. The client now times its requests out and retries the
+    // start, so the retry has to be able to find the run the first attempt already paid for.
+    //
+    // A run is "live" while its ordinal is ahead of settled_run. Within RESUME_MS of being started it is
+    // handed back as-is, no key taken. Longer than that and it is a run somebody walked out of, which is
+    // the clock being advisory the note above refuses, so it is NOT resumed and a new start costs a key.
+    // RESUME_MS is shorter than a run (120s) on purpose: a player cannot quit a bad run late and replay it.
+    const live = await db.queryOne(
+        `SELECT keys, runs FROM mkt_grove_coliseum
+          WHERE buyer_id = $1 AND map_n = $2 AND runs > settled_run
+            AND updated_at > NOW() - ($3::int * INTERVAL '1 millisecond')`,
+        [buyerId, Number(mapN), RESUME_MS],
+    ).catch(() => null);
+    if (live) return { ok: true, resumed: true, keys: Number(live.keys) || 0, run: Number(live.runs) || 0, plan: runPlan(mapN) };
+
     const row = await db.queryOne(
         `UPDATE mkt_grove_coliseum SET keys = keys - 1, runs = runs + 1, updated_at = NOW()
           WHERE buyer_id = $1 AND map_n = $2 AND keys >= 1 RETURNING keys, runs`,

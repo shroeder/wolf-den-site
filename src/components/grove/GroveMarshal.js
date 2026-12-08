@@ -40,7 +40,9 @@ export default function GroveMarshal({ coliseum, busy = false, onTakeKey, onEnte
     async function takeKey() {
         setNote(null);
         const ok = await onTakeKey?.();
-        setNote(ok === false ? "You already took your token today." : "He presses a token into your hand.");
+        setNote(ok === null
+            ? "He couldn't hear you — check your connection and ask again."
+            : ok === false ? "You already took your token today." : "He presses a token into your hand.");
     }
 
     const canEnter = keys > 0;
