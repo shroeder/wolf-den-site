@@ -1,6 +1,6 @@
 import "server-only";
 
-import { itemById } from "@/lib/marketplace/items.js";
+import { itemById, baseIdOf } from "@/lib/marketplace/items.js";
 
 // SIGNATURE POWERS — unique named effects on marquee legendary/mythic/elite gear. Historically these were
 // all variations of "crit twice / erupt / first-hit double", which made most items feel identical. This
@@ -213,15 +213,28 @@ export const ITEM_SIGNATURES = {
     eternal_infinity: { label: "Infinite", overcharge: true, extraStrikes: 1 }, // eternal
 };
 
+// ── AN ASCENDED PIECE KEEPS ITS SIGNATURE ────────────────────────────────────────────────────────────────────
+// The Prismatic Stone turns worldflame_maul into worldflame_maul__ascended, a real catalogue item with its own
+// id. This table is keyed by the AUTHORED id, so every lookup here missed the twin and the piece's signature
+// simply vanished. rlindahl20, 2026-12-07, after raising their Worldflame Maul and losing Meltdown: "So when you
+// ascend gear it loses its special ability? Man that just wasted my best piece of gear."
+//
+// Raising a piece is meant to be an upgrade and nothing else (crafting.js: "the piece stays enhanced, stays
+// attuned, stays socketed and stays ON"). So the twin reads its parent's entry through baseIdOf, the same way
+// set membership does. The MAGNITUDE still comes from the id that was passed in, so the ascended piece's
+// signature scales at ascendant strength, a step above mythic. Every lookup goes through here: a bare
+// ITEM_SIGNATURES[id] anywhere is this bug again.
+const sigOf = (id) => ITEM_SIGNATURES[id] || ITEM_SIGNATURES[baseIdOf(id)] || null;
+
 const ids = (equipped) => (Array.isArray(equipped) ? equipped : Object.values(equipped || {}));
-const sigsOn = (equipped) => ids(equipped).map((id) => (ITEM_SIGNATURES[id] ? { id, ...ITEM_SIGNATURES[id] } : null)).filter(Boolean);
+const sigsOn = (equipped) => ids(equipped).map((id) => (sigOf(id) ? { id, ...sigOf(id) } : null)).filter(Boolean);
 
 // The raw signature definitions for a set of items, keyed by item id. The ARENA needs the catalog itself —
 // its whole design is "your gear decides what you can do" — rather than the boss-shaped multiplier that
 // signatureHit returns, so it maps these archetypes into moves of its own (see arena-kit.js).
 export function sigsById(equipped) {
     const out = {};
-    for (const id of ids(equipped)) if (ITEM_SIGNATURES[id]) out[id] = { id, ...ITEM_SIGNATURES[id] };
+    for (const id of ids(equipped)) if (sigOf(id)) out[id] = { id, ...sigOf(id) };
     return out;
 }
 
@@ -330,13 +343,13 @@ export function warbannerContribution(equipped) {
 
 // The warbanner bonus for a single item id (for boss.js's pack aggregation from raw item ids).
 export function warbannerBonusForItem(itemId) {
-    const s = ITEM_SIGNATURES[itemId];
+    const s = sigOf(itemId);
     return s?.warbanner && isTop3(itemId) ? MAG.warbanner[tierIdx(itemId)] : 0;
 }
 
 // Human-readable description for an item's signature, with rarity-appropriate numbers. Used on gear cards.
 export function signatureFor(itemId) {
-    const s = ITEM_SIGNATURES[itemId];
+    const s = sigOf(itemId);
     if (!s) return null;
     const i = tierIdx(itemId);
     const parts = [];
