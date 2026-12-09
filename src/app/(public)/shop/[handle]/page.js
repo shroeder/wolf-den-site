@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getInventoryItem } from "@/lib/inventory-feed/feed";
 import { productHandle, variationIdFromHandle } from "@/lib/inventory-feed/product-url";
 import { SITE_URL } from "@/lib/site";
+import { listingWeightOz } from "@/lib/shipping/listing-weight";
 import ShopProductBuy from "@/components/ShopProductBuy";
 import { isSingleName } from "@/lib/single-discount";
 import { getItemRule, preorderDateLabel } from "@/lib/shop-item-rules.js";
@@ -65,10 +66,20 @@ export default async function ShopProductPage({ params }) {
 
     const isSingle = isSingleName(item.name);
 
+    // ⚠️ GOOGLE READS THIS PAGE AS A PRODUCT SOURCE, so it has to say what the thing weighs — see
+    // listing-weight.js. Same number the Merchant feed sends, declared twice: on the Product, and on the
+    // Offer's shipping details, which is the field Merchant Center's shipping_weight check maps to.
+    const weight = {
+        "@type": "QuantitativeValue",
+        value: listingWeightOz(item),
+        unitCode: "ONZ",
+    };
+
     const jsonLd = {
         "@context": "https://schema.org",
         "@type": "Product",
         name: item.name,
+        weight,
         ...(item.imageUrl ? { image: [item.imageUrl] } : {}),
         ...(item.categoryNames.length ? { category: item.categoryNames[0] } : {}),
         ...(item.price != null
@@ -83,6 +94,11 @@ export default async function ShopProductPage({ params }) {
                           : "https://schema.org/OutOfStock",
                       url,
                       seller: { "@type": "Store", name: "The Wolf Den" },
+                      shippingDetails: {
+                          "@type": "OfferShippingDetails",
+                          weight,
+                          shippingDestination: { "@type": "DefinedRegion", addressCountry: "US" },
+                      },
                   },
               }
             : {}),

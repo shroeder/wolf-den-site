@@ -1,4 +1,4 @@
-import { parcelEstimate } from "@/lib/shipping/easypost";
+import { listingWeightOz } from "@/lib/shipping/listing-weight";
 import { listShopFeedItems } from "@/lib/inventory-feed/feed";
 import { productHandle } from "@/lib/inventory-feed/product-url";
 import { SITE_URL } from "@/lib/site";
@@ -110,17 +110,7 @@ function kindFor(categoryNames, name = "") {
 // ⚠️ AND IT IS DECLARED IN OUNCES. The estimator works in oz throughout; converting to pounds here would
 // round a 3 oz single to 0.19 lb and hand Google a figure with more precision than the estimate has.
 function shippingWeightOz(item) {
-    const estimate = parcelEstimate([{
-        name: item.name,
-        // estimateUnit matches on category + name as one string; the feed carries a list.
-        categoryName: (item.categoryNames || []).join(" "),
-        // Price is the fallback signal for anything the name and category do not recognise, and it is the
-        // one that catches sealed product. The feed stores dollars.
-        priceCents: Math.round(Number(item.price || 0) * 100),
-        quantity: 1,
-    }]);
-    // A whole ounce. The estimate is not precise enough to pretend otherwise, and Google is happy with it.
-    return Math.max(1, Math.round(estimate.weight));
+    return listingWeightOz(item);
 }
 
 // Loose singles are second-hand (no original packaging) -> "used"; everything else -> "new".
