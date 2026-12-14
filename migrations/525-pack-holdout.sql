@@ -1,3 +1,5 @@
+-- ⚠️ UNUSED since the revert the same day: Square stock already decides the rip pool (a card at 0 is out).
+-- Kept because it is applied in production; the table is harmless and empty of readers.
 -- Shelf cards held OUT of the Virtual Rips pool (pack-holdout.js). The pool is every non-consigned single on the
 -- shelf, so a card listed for sale somewhere else (TCGplayer) is still pullable — one copy, two buyers. A row
 -- here removes that Square variation from pricing, odds, the "what's inside" sheet and the draw alike.
