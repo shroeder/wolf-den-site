@@ -1,6 +1,7 @@
 import "server-only";
 
 import { db } from "@/lib/db";
+import { notHeldOut } from "@/lib/marketplace/pack-holdout.js";
 import { buyBackCents } from "@/lib/marketplace/buyback.js";
 import { packCardSubtitle, parsePackCardName } from "@/lib/marketplace/pack-card-name.js";
 import { tierForCents } from "@/lib/marketplace/pack-rarity.js";
@@ -165,7 +166,7 @@ export async function shelfPoolStats(pool) {
                 COALESCE(SUM(price * quantity), 0)                               AS total,
                 COALESCE(MAX(price * quantity), 0)                               AS top
            FROM inventory_feed
-          WHERE in_stock AND quantity > 0 AND NOT consigned
+          WHERE in_stock AND quantity > 0 AND NOT consigned AND ${notHeldOut()}
             AND category_names = $1`,
         [pool.category]
     );
@@ -230,7 +231,7 @@ export async function shelfPoolCards(pool, { limit = 40 } = {}) {
                      WHERE status = 'held'
                      GROUP BY square_variation_id
                ) v ON v.square_variation_id = f.variation_id
-              WHERE f.in_stock AND f.quantity > 0 AND NOT f.consigned
+              WHERE f.in_stock AND f.quantity > 0 AND NOT f.consigned AND ${notHeldOut("f.variation_id")}
                 AND f.category_names = $1
               ORDER BY f.price DESC
               LIMIT $2`,
@@ -302,7 +303,7 @@ export async function beatsPriceBp(pool, priceCents, alpha = 0) {
                     COALESCE(SUM(quantity * power(GREATEST(price, 0.01), -$3::float))
                              FILTER (WHERE price * 100 >= $2), 0)::float AS beats
                FROM inventory_feed
-              WHERE in_stock AND quantity > 0 AND NOT consigned
+              WHERE in_stock AND quantity > 0 AND NOT consigned AND ${notHeldOut()}
                 AND category_names = $1`,
             [pool.category, priceCents, alpha]
         )

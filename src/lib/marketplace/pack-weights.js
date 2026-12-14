@@ -1,6 +1,7 @@
 import "server-only";
 
 import { db } from "@/lib/db";
+import { notHeldOut } from "@/lib/marketplace/pack-holdout.js";
 import { buyBackCents } from "@/lib/marketplace/buyback.js";
 import { PACK_TIERS } from "@/lib/marketplace/pack-rarity.js";
 
@@ -90,7 +91,7 @@ export async function poolUnits(pool) {
         .query(
             `SELECT price, quantity
                FROM inventory_feed
-              WHERE in_stock AND quantity > 0 AND NOT consigned
+              WHERE in_stock AND quantity > 0 AND NOT consigned AND ${notHeldOut()}
                 AND category_names = $1`,
             [pool.category]
         )
@@ -123,7 +124,7 @@ export async function pickWeightedVariation({ pool, alpha, floorCents = 0, ceilC
         .queryOne(
             `SELECT variation_id, name, price, image_url
                FROM inventory_feed
-              WHERE in_stock AND quantity > 0 AND NOT consigned
+              WHERE in_stock AND quantity > 0 AND NOT consigned AND ${notHeldOut()}
                 AND category_names = $1
                 AND price * 100 >= $2
                 -- ⚠️ 0 MEANS NO CEILING, not a ceiling of zero. A tier with ceilMult unset must still be
