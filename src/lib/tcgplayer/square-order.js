@@ -39,10 +39,11 @@ async function findVariation(name, condition) {
     return rows[0] || null;
 }
 
-// TCGplayer Level 1–4 fees: 10.75% commission (max $75 per product) + 2.5% of the order total + $0.30.
-function estimateFeeCents(lines, totalCents) {
-    const commission = lines.reduce((s, l) => s + Math.min(Math.round(l.cents * 0.1075), 7500), 0);
-    return commission + Math.round(totalCents * 0.025) + 30;
+// TCGplayer's cut. The published schedule (10.75% commission + 2.5% + $0.30) came in 13-18 cents LOW on all three
+// first sales; their order pages showed $5.24 / $1.90 / $3.56 on $36.75 / $11.87 / $24.38, which is 13.45% of the
+// order total + $0.30 to within 2 cents. Still an estimate — the order page is the truth.
+function estimateFeeCents(_lines, totalCents) {
+    return Math.round(totalCents * 0.1345) + 30;
 }
 
 async function fixNegativeStock(variationIds) {
