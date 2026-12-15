@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { sendAdminPush } from "@/lib/push/send.js";
 import { withRequestLogging } from "@/lib/server-logger";
 import { htmlToText, isTcgSaleEmail, parseTcgSaleEmail } from "@/lib/tcgplayer/sale-email.js";
+import { syncTcgSalesToSquare } from "@/lib/tcgplayer/square-order.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -103,7 +104,11 @@ export async function POST(request) {
                 channels: ["full", "employee"],
                 sound: sale.totalCents ? { kind: "sale", amountCents: sale.totalCents } : null,
             });
-            logger.info("tcg sale recorded", { order: sale.orderNumber, items: sale.items.length });
+            // Ring it up in Square (and retry any earlier sale that failed to). Awaited: Vercel freezes the
+            // function once the response is sent. A Square failure is stored on the row, not thrown — the sale
+            // is already recorded and the shop already told.
+            const square = await syncTcgSalesToSquare().catch((err) => [{ error: String(err?.message || err) }]);
+            logger.info("tcg sale recorded", { order: sale.orderNumber, items: sale.items.length, square });
             return NextResponse.json({ ok: true, kind, order: sale.orderNumber });
         } catch (err) {
             // 500 makes Resend retry; the inserts above are idempotent.
