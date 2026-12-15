@@ -33,7 +33,15 @@ export function serializeShopOrderForAdmin(o) {
         hasShipment: Boolean(o.easypost_shipment_id && o.easypost_rate_id),
         // Any shipped order can have its label bought now: the shipment is created at the scale if checkout
         // did not make one. The estimate prefills the weight box; the service is what the buyer paid for.
-        canBuyLabel: o.fulfillment_mode === "shipping",
+        // A TCGplayer order has no address here (it is on TCGplayer's packing slip), so no label can be bought.
+        canBuyLabel: o.fulfillment_mode === "shipping" && !(o.tcg_order_number && !o.shipping_address_line1),
+        // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
+        // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
+        tcgOrderNumber: o.tcg_order_number || null,
+        tcgShipBy: o.tcg_ship_by ? new Date(o.tcg_ship_by).toISOString().slice(0, 10) : null,
+        tcgOrderUrl: o.tcg_order_number
+            ? `https://sellerportal.tcgplayer.com/orders/${encodeURIComponent(o.tcg_order_number)}`
+            : null,
         // The shop boxes staff pick from at the scale (see SHIPPING_BOXES).
         shippingBoxes: o.fulfillment_mode === "shipping" ? SHIPPING_BOXES.map((b) => ({ id: b.id, name: b.name })) : [],
         estimatedWeightOz: o.fulfillment_mode === "shipping" ? buildParcel(parseItemsJson(o.items_json)).weight : null,
@@ -398,5 +406,15 @@ export async function setShopOrderFulfillment(orderId, { fulfillmentStatus, trac
          WHERE id = $1
          RETURNING *`,
         [orderId, toNullableText(fulfillmentStatus), toNullableText(trackingNumber), toNullableText(carrier)]
-    );
+    ).then(async (row) => {
+        // Keep the TCGplayer sale's own record in step, so "what still needs shipping" has one answer.
+        if (row?.tcg_order_number && fulfillmentStatus) {
+            await db.query(
+                `UPDATE tcg_sale SET shipped_at = CASE WHEN $2 = 'shipped' THEN COALESCE(shipped_at, NOW()) ELSE NULL END
+                  WHERE order_number = $1`,
+                [row.tcg_order_number, fulfillmentStatus]
+            ).catch(() => {});
+        }
+        return row;
+    });
 }

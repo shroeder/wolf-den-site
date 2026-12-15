@@ -41,6 +41,13 @@ export async function POST(request, { params }) {
             if (!order) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
+            // A TCGplayer sale was paid on TCGplayer; there is no card here to refund. Cancel it there.
+            if (order.tcg_order_number) {
+                return NextResponse.json(
+                    { error: "This is a TCGplayer order — cancel and refund it on TCGplayer, then archive it here." },
+                    { status: 409 }
+                );
+            }
             if (order.fulfillment_status === "cancelled" && order.refund_id) {
                 return NextResponse.json({ order, alreadyCancelled: true });
             }

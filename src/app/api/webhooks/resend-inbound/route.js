@@ -6,6 +6,7 @@ import { sendAdminPush } from "@/lib/push/send.js";
 import { withRequestLogging } from "@/lib/server-logger";
 import { htmlToText, isTcgSaleEmail, parseTcgSaleEmail } from "@/lib/tcgplayer/sale-email.js";
 import { syncTcgSalesToSquare } from "@/lib/tcgplayer/square-order.js";
+import { queueTcgSalesForShipping } from "@/lib/tcgplayer/ship-queue.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,6 +109,8 @@ export async function POST(request) {
             // function once the response is sent. A Square failure is stored on the row, not thrown — the sale
             // is already recorded and the shop already told.
             const square = await syncTcgSalesToSquare().catch((err) => [{ error: String(err?.message || err) }]);
+            // Into the app's Orders screen, after Square so each line carries its matched catalog item and image.
+            await queueTcgSalesForShipping().catch((err) => logger.warn("tcg ship queue failed", { message: String(err?.message || err) }));
             logger.info("tcg sale recorded", { order: sale.orderNumber, items: sale.items.length, square });
             return NextResponse.json({ ok: true, kind, order: sale.orderNumber });
         } catch (err) {
