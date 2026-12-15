@@ -130,7 +130,12 @@ export async function recordTcgSaleInSquare(orderNumber) {
             body: JSON.stringify({
                 idempotency_key: `tcg-pay-${orderNumber}`,
                 source_id: "EXTERNAL",
-                external_details: { type: "OTHER", source: "TCGplayer" },
+                // source_fee_money is how the reports (server and phone) learn TCGplayer's cut: they read it
+                // off the payment exactly like a card processing fee.
+                external_details: {
+                    type: "OTHER", source: "TCGplayer",
+                    source_fee_money: { amount: estimateFeeCents(lines, totalCents), currency: "USD" },
+                },
                 amount_money: { amount: totalCents, currency: "USD" },
                 order_id: orderId,
                 location_id: LOCATION_ID,

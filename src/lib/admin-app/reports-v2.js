@@ -333,9 +333,21 @@ async function fetchProcessingFeesByOrderId(paymentIdsByOrderId) {
             if (!orderId) continue;
             let total = 0;
             for (const f of payment.processing_fee || []) total += Math.abs(Number(f?.amount_money?.amount) || 0) / 100;
+            // An outside marketplace's cut (TCGplayer) rides on an EXTERNAL payment as source_fee_money. It is
+            // the same kind of cost as a card fee — money taken off the sale before it reaches the shop.
+            total += Math.abs(Number(payment.external_details?.source_fee_money?.amount) || 0) / 100;
             if (total > 0) fees.set(orderId, (fees.get(orderId) || 0) + total);
         }
     }
+    // The first three TCGplayer sales (2026-12-15) were rung up before the fee was put on the payment, and a
+    // completed payment cannot be edited. Their fee is on tcg_sale instead.
+    try {
+        const rows = await db.query(
+            `SELECT square_order_id, fee_cents FROM tcg_sale WHERE square_order_id = ANY($1) AND fee_cents IS NOT NULL`,
+            [[...paymentIdsByOrderId.keys()]]
+        );
+        for (const r of rows) if (!fees.has(r.square_order_id)) fees.set(r.square_order_id, Number(r.fee_cents) / 100);
+    } catch (error) { logger.warn("reports_v2.tcg_fee_lookup_failed", { message: error?.message }); }
     return fees;
 }
 
