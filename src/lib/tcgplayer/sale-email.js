@@ -1,0 +1,71 @@
+// Parse TCGplayer's "Your TCGplayer.com items of <card> have sold!" email.
+//
+// The body (2026-12-15, first real sale) reads:
+//
+//   Order: F6683862-D85D08-066B7
+//   Order Total: $36.75
+//   ORDER DETAILS
+//   See all >
+//   1 Badgermole Cub/Near Mint
+//   Remember to ship this order no later than 48 hours after the order date of 12/15/2026.
+//
+// One line per item: "<qty> <name>/<condition>". The name can itself contain "/" (split cards), so the
+// condition is taken from the END of the line. "See all >" means a long order may list only some items here;
+// the order number is what matters, and the full order is one click away on TCGplayer.
+
+const CONDITIONS = ["Near Mint", "Lightly Played", "Moderately Played", "Heavily Played", "Damaged"];
+
+export function isTcgSaleEmail({ subject = "", text = "" }) {
+    return /items of .+ have sold/i.test(subject) && /tcgplayer/i.test(`${subject}\n${text}`);
+}
+
+export function htmlToText(html = "") {
+    return String(html)
+        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|tr|li|h\d|table)>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n\s*\n+/g, "\n");
+}
+
+function toIsoDate(mdY) {
+    const m = String(mdY || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
+}
+
+function addDays(iso, n) {
+    if (!iso) return null;
+    const d = new Date(`${iso}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+
+export function parseTcgSaleEmail(text) {
+    const t = String(text || "").replace(/\r/g, "");
+    const orderNumber = (t.match(/Order(?: number)?:?\s*\n?\s*([A-Z0-9]{6,}-[A-Z0-9]{4,}-[A-Z0-9]{3,})/i) || [])[1] || null;
+    const total = (t.match(/Order Total:\s*\$\s*([\d,]+\.\d{2})/i) || [])[1];
+    const orderDate = toIsoDate((t.match(/order date of (\d{1,2}\/\d{1,2}\/\d{4})/i) || [])[1]);
+
+    const items = [];
+    const condAlt = CONDITIONS.join("|");
+    const lineRe = new RegExp(`^\\s*(\\d+)\\s+(.+)\\/((?:${condAlt})(?:\\s+Foil)?)\\s*$`, "i");
+    for (const line of t.split("\n")) {
+        const m = line.match(lineRe);
+        if (m) items.push({ qty: Number(m[1]), name: m[2].trim(), condition: m[3].trim() });
+    }
+
+    return {
+        orderNumber,
+        totalCents: total ? Math.round(Number(total.replace(/,/g, "")) * 100) : null,
+        orderDate,
+        shipBy: addDays(orderDate, 2),
+        items,
+    };
+}
