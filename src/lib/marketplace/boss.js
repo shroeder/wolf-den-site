@@ -1220,7 +1220,7 @@ async function finalizeBossKill(bossId) {
         const bits = [];
         if (wonItems.length) bits.push(`🎁 A boss reward dropped to you — ${wonItems.join(" & ")}! Equip it from your gear.`);
         if (isTop) bits.push(`🥇 You dealt the most damage!`);
-        if (isRaffle && boss.prize_name) bits.push(`🎟️ You won the raffle — come claim ${boss.prize_name} in-store!`);
+        if (isRaffle && boss.prize_name) bits.push(`🎟️ You won the raffle — check your email to get ${boss.prize_name} mailed to you or held at the shop!`);
         if (chestTier) { const c = CHEST_TIERS[chestTier]; bits.push(`${c.emoji} ${c.label} landed in your stash — open it!`); }
         const foundRecipe = recipeByBuyer.get(p.id) || null;
         if (foundRecipe) bits.push(`📜 A torn page off the corpse — ${foundRecipe.name}.`);

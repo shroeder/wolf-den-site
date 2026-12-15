@@ -334,7 +334,7 @@ export default function BossFightClient({ halloween = false }) {
                                 <span className="muted">
                                     {boss.prize ? `wins ${boss.prize.name} · ` : ""}{boss.winner.tickets} 🎟️ ticket{boss.winner.tickets === 1 ? "" : "s"}
                                 </span>
-                                {boss.winner.you ? <span className="boss-winner-claim">Come to The Wolf Den to claim your prize!</span> : null}
+                                {boss.winner.you ? <span className="boss-winner-claim">You won! Check your email — we&apos;ll mail your prize or hold it at the shop.</span> : null}
                             </div>
                         </div>
                     ) : (

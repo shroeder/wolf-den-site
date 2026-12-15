@@ -468,7 +468,7 @@ export function groveLaunchMessage(email, { name = "" } = {}) {
     };
 }
 
-// Sent to every member when the weekly boss is slain. Winners get the "come claim your prize" version.
+// Sent to every member when the weekly boss is slain. Winners get the "claim your prize" version.
 export async function sendBossDefeatedEmail(email, { bossId = "", bossName, winnerLabel = "", championLabel = "", prizeName = "", prizeImageUrl = "", isWinner = false, name = "" } = {}) {
     if (!email) return false;
     if (!process.env.RESEND_API_KEY) return false;
@@ -476,12 +476,14 @@ export async function sendBossDefeatedEmail(email, { bossId = "", bossName, winn
     const hi = name ? `Hey ${name},` : "Hey there,";
     // Link to the final RECAP for this specific boss (the live boss page has already rotated to the next one).
     const bossUrl = bossId ? `${baseUrl()}/marketplace/boss/recap/${bossId}` : `${baseUrl()}/marketplace/boss`;
-    // Physical-prize terms — shown to the winner so expectations are clear (no shipping, held 1 week).
+    // Physical-prize terms — shown to the winner so expectations are clear. Luke, 2026-12-15: "we can mail
+    // boss prizes." So the winner picks: reply with an address and it ships, or pick it up at the counter.
+    // The reply goes to a real inbox (replyTo below) because portal@ is send-only.
     const prizeDisclaimer = prizeName
         ? `<p style="font-size:12px;line-height:1.5;color:#8a8a8a;border-top:1px solid #eee;margin-top:16px;padding-top:12px;">
-               <strong>Prize terms:</strong> this is a <strong>physical, in-store prize only</strong> — it has no cash value and cannot be shipped.
-               We'll hold it at the counter for you for <strong>1 week (7 days)</strong> from today; if it isn't picked up by then, the prize is forfeited.
-               Bring your account so we can verify the win. 🐺</p>`
+               <strong>Prize terms:</strong> this is a <strong>physical prize</strong> with no cash value. We can <strong>mail it to you for free</strong> &mdash;
+               just reply to this email with your mailing address &mdash; or you can pick it up at the shop (bring your account so we can verify the win).
+               Please reply or pick it up within <strong>1 week (7 days)</strong>; after that the prize is forfeited. 🐺</p>`
         : "";
     const prizeBlock = prizeName
         ? `<div style="text-align:center;padding:18px;margin:14px 0;border:1px solid #e6c76b;border-radius:14px;background:#fff8e6;">
@@ -493,12 +495,13 @@ export async function sendBossDefeatedEmail(email, { bossId = "", bossName, winn
     await resend.emails.send({
         from: "The Wolf Den <portal@wolfdengamingmn.com>",
         to: email,
+        ...(isWinner ? { replyTo: "luke@wolfdengamingmn.com" } : {}),
         subject: isWinner ? `🏆 You won the ${bossName} raffle!` : `☠️ ${bossName} has been slain!`,
         html: `
             <div style="font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;">
                 <p>${hi}</p>
                 ${isWinner
-                    ? `<p><strong>Congratulations — you won the raffle!</strong> The pack took down <strong>${bossName}</strong> and your ticket was drawn.</p>${prizeBlock}<p>Come by The Wolf Den to claim your prize. 🐺</p>${prizeDisclaimer}`
+                    ? `<p><strong>Congratulations — you won the raffle!</strong> The pack took down <strong>${bossName}</strong> and your ticket was drawn.</p>${prizeBlock}<p>Reply to this email with your mailing address and we'll ship it to you, or pick it up at The Wolf Den. 🐺</p>${prizeDisclaimer}`
                     : `<p>The whole pack just brought down <strong>${bossName}</strong>! ${winnerLabel ? `The raffle winner is <strong>${winnerLabel}</strong>.` : championLabel ? `Top damage went to <strong>${championLabel}</strong>.` : ""}</p>${winnerLabel ? prizeBlock : ""}<p>Thanks for fighting — everyone who took part earned XP.</p>`}
                 <p><a href="${bossUrl}" style="display:inline-block;padding:10px 18px;background:#d4af37;color:#171008;text-decoration:none;border-radius:999px;font-weight:700;">See the final battle stats →</a></p>
             </div>

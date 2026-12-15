@@ -25,7 +25,7 @@ export const metadata = {
     openGraph: {
         title: "There is a whole game inside the card shop",
         description:
-            "Free to play in your browser. Nine worlds, a weekly boss, and real card prizes handed out in store.",
+            "Free to play in your browser. Nine worlds, a weekly boss, and real card prizes mailed to the winners.",
         url: "/play",
     },
 };

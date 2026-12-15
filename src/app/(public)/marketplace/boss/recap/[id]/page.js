@@ -83,7 +83,7 @@ export default async function BossRecapPage({ params }) {
                             ) : null}
                         </div>
                     </div>
-                    {winner.you && boss.prize ? <p className="boss-recap-claim">Come to The Wolf Den to claim your prize!</p> : null}
+                    {winner.you && boss.prize ? <p className="boss-recap-claim">You won! Check your email — we&apos;ll mail your prize or hold it at the shop.</p> : null}
                 </section>
             ) : null}
 
