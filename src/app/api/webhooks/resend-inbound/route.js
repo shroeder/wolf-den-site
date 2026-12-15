@@ -28,7 +28,8 @@ function fmtDate(iso) {
 export async function POST(request) {
     return withRequestLogging(request, "POST /api/webhooks/resend-inbound", async ({ logger, internalError }) => {
         const secret = process.env.RESEND_INBOUND_WEBHOOK_SECRET;
-        const apiKey = process.env.RESEND_API_KEY;
+        // The site's RESEND_API_KEY is send-only; reading received mail needs a full-access key.
+        const apiKey = process.env.RESEND_INBOUND_API_KEY || process.env.RESEND_API_KEY;
         if (!secret || !apiKey) return NextResponse.json({ error: "not configured" }, { status: 503 });
 
         const resend = new Resend(apiKey);
