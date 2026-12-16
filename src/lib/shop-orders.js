@@ -2,6 +2,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { buildParcel } from "@/lib/shipping/easypost";
+import { envelopeLabelUrl } from "@/lib/shipping/envelope-label.js";
 import { SHIPPING_BOXES, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 
 function parseItemsJson(itemsJson) {
@@ -38,6 +39,8 @@ export function serializeShopOrderForAdmin(o) {
         // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
         // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
         tcgOrderNumber: o.tcg_order_number || null,
+        // A stamped envelope instead of a bought label: one 4x6 sticker with both addresses (envelope-label.js).
+        envelopeLabelUrl: o.fulfillment_mode === "shipping" && o.shipping_address_line1 ? envelopeLabelUrl(o.id) : null,
         tcgShipBy: o.tcg_ship_by ? new Date(o.tcg_ship_by).toISOString().slice(0, 10) : null,
         tcgOrderUrl: o.tcg_order_number
             ? `https://sellerportal.tcgplayer.com/orders/${encodeURIComponent(o.tcg_order_number)}`
