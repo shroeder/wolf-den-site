@@ -182,6 +182,13 @@ async function handlePurchaseLoyalty(payload) {
         return { handled: true, skipped: `status_${(payment.status || "unknown").toLowerCase()}` };
     }
 
+    // A TCGplayer sale is rung up as an EXTERNAL "TCGplayer" payment (src/lib/tcgplayer/square-order.js): there is
+    // no customer at the counter, so no loyalty QR for staff to show. Luke: "We don't need the loyalty QR code
+    // alert to happen."
+    if (payment.source_type === "EXTERNAL" && /tcgplayer/i.test(payment.external_details?.source || "")) {
+        return { handled: true, skipped: "tcgplayer_sale" };
+    }
+
     // Online orders already awarded XP by email at checkout — don't double-credit them.
     const online = await db
         .queryOne(`SELECT 1 FROM shop_orders WHERE square_payment_id = $1 LIMIT 1`, [payment.id])

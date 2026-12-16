@@ -61,6 +61,21 @@ export async function queueTcgSaleForShipping(orderNumber) {
     );
     const id = row?.id || (await db.queryOne(`SELECT id FROM shop_orders WHERE tcg_order_number = $1`, [orderNumber]))?.id;
     if (id) await db.query(`UPDATE tcg_sale SET shop_order_id = $2 WHERE order_number = $1`, [orderNumber, id]);
+    // THE alert for a TCGplayer sale. Sent here, when the order is actually on the phone's Orders screen, and
+    // shaped exactly like a web order's (same sound, taps into Orders). Luke: "We just want to know when orders
+    // happen." Only on the insert that created the row, so a retry never re-alerts.
+    if (row?.id) {
+        const { sendAdminPush } = await import("@/lib/push/send.js");
+        const res = await sendAdminPush({
+            title: "🛒 New TCGplayer order",
+            body: `${items.map((i) => i.name).join(", ")} · $${(total / 100).toFixed(2)} · Ship`,
+            route: "shopOrders",
+            data: { orderId: row.id },
+            sound: { kind: "order" },
+            channels: ["full", "employee"],
+        }).catch((e) => ({ error: String(e?.message || e) }));
+        console.log("tcg order push", orderNumber, JSON.stringify(res));
+    }
     // The address and TCGplayer's real fee are only on its order page: the driver copies them over.
     const { enqueueTcgTask } = await import("@/lib/tcgplayer/tasks.js");
     await enqueueTcgTask("fetch_order", { order: orderNumber }, `fetch:${orderNumber}`).catch(() => {});

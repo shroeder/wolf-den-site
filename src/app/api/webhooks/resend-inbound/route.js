@@ -95,16 +95,8 @@ export async function POST(request) {
             );
             if (!saved.length) return NextResponse.json({ ok: true, kind, duplicate: true });
 
-            const what = sale.items.length
-                ? sale.items.map((i) => `${i.qty > 1 ? `${i.qty}× ` : ""}${i.name} (${i.condition})`).join(", ")
-                : subject.replace(/^.*items of (.+) have sold.*$/i, "$1");
-            const dollars = sale.totalCents != null ? `$${(sale.totalCents / 100).toFixed(2)}` : "";
-            await sendAdminPush({
-                title: `🃏 TCGplayer sale ${dollars}`.trim(),
-                body: `${what}${sale.shipBy ? ` · ship by ${fmtDate(sale.shipBy)}` : ""} · ${sale.orderNumber}`,
-                channels: ["full", "employee"],
-                sound: sale.totalCents ? { kind: "sale", amountCents: sale.totalCents } : null,
-            });
+            // No alert here: the order alert goes out from queueTcgSaleForShipping, once the order is on the
+            // phone's Orders screen. If it never gets there, the "needs a look" push below says so instead.
             // Ring it up in Square (and retry any earlier sale that failed to). Awaited: Vercel freezes the
             // function once the response is sent. A Square failure is stored on the row, not thrown — the sale
             // is already recorded and the shop already told.
