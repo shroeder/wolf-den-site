@@ -85,6 +85,8 @@ export const SHIPPING_BOXES = [
     { id: "cube12", name: "12 × 12 × 12 in box", length: 12, width: 12, height: 12 },
     { id: "medium", name: "15 × 12 × 10 in box", length: 15, width: 12, height: 10 },
     { id: "large", name: "Large box · 18 × 14.5 × 12.5 in (costly: billed ~26 lb)", length: 18, width: 14.5, height: 12.5 },
+    // A few singles (TCGplayer orders). Sent to USPS as a 10 × 6 × 1 in parcel.
+    { id: "mailer", name: "Bubble mailer · 6 × 10 in", length: 10, width: 6, height: 1 },
 ];
 
 export function shippingBoxFor(id) {

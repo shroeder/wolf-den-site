@@ -201,6 +201,32 @@ export async function setShopOrderShipment(orderId, { shipmentId, rateId }) {
     );
 }
 
+// ── A TCGPLAYER ORDER WAS JUST MARKED SHIPPED ────────────────────────────────────────────────────────────────
+// ⚠️ TWO WAYS IN, ONE STEP. An order becomes "shipped" by hand (setShopOrderFulfillment) or by buying its label
+// (setShopOrderShippingLabel). The TCGplayer side was first wired into the hand path only, so buying a label —
+// the way Luke actually ships — would have shipped the order here and told TCGplayer nothing.
+async function syncTcgShipment(row, { status, tracking }) {
+    if (!row?.tcg_order_number) return;
+    // Tell TCGplayer, through the driver queue. Keyed on the tracking number too, so adding a number after the
+    // order was first marked shipped still goes through.
+    if (row.fulfillment_status === "shipped" && (status === "shipped" || tracking)) {
+        const { enqueueTcgTask } = await import("@/lib/tcgplayer/tasks.js");
+        await enqueueTcgTask(
+            "mark_shipped",
+            { order: row.tcg_order_number, tracking: row.tracking_number || null, carrier: row.shipping_carrier || null },
+            `ship:${row.tcg_order_number}:${row.tracking_number || "none"}`
+        ).catch(() => {});
+    }
+    // Keep the TCGplayer sale's own record in step, so "what still needs shipping" has one answer.
+    if (status) {
+        await db.query(
+            `UPDATE tcg_sale SET shipped_at = CASE WHEN $2 = 'shipped' THEN COALESCE(shipped_at, NOW()) ELSE NULL END
+              WHERE order_number = $1`,
+            [row.tcg_order_number, status]
+        ).catch(() => {});
+    }
+}
+
 export async function setShopOrderShippingLabel(orderId, { labelUrl, trackingNumber, carrier, service }) {
     return db.queryOne(
         `UPDATE shop_orders
@@ -220,7 +246,10 @@ export async function setShopOrderShippingLabel(orderId, { labelUrl, trackingNum
             toNullableText(carrier),
             toNullableText(service),
         ]
-    );
+    ).then(async (row) => {
+        await syncTcgShipment(row, { status: "shipped", tracking: trackingNumber });
+        return row;
+    });
 }
 
 export async function updateShopOrderPaymentResult(orderId, {
@@ -407,24 +436,7 @@ export async function setShopOrderFulfillment(orderId, { fulfillmentStatus, trac
          RETURNING *`,
         [orderId, toNullableText(fulfillmentStatus), toNullableText(trackingNumber), toNullableText(carrier)]
     ).then(async (row) => {
-        // Keep the TCGplayer sale's own record in step, so "what still needs shipping" has one answer.
-        // ...and tell TCGplayer, through the driver queue. Keyed on the tracking number too, so adding a number
-        // after the order was first marked shipped still goes through.
-        if (row?.tcg_order_number && row.fulfillment_status === "shipped" && (fulfillmentStatus === "shipped" || trackingNumber)) {
-            const { enqueueTcgTask } = await import("@/lib/tcgplayer/tasks.js");
-            await enqueueTcgTask(
-                "mark_shipped",
-                { order: row.tcg_order_number, tracking: row.tracking_number || null, carrier: row.shipping_carrier || null },
-                `ship:${row.tcg_order_number}:${row.tracking_number || "none"}`
-            ).catch(() => {});
-        }
-        if (row?.tcg_order_number && fulfillmentStatus) {
-            await db.query(
-                `UPDATE tcg_sale SET shipped_at = CASE WHEN $2 = 'shipped' THEN COALESCE(shipped_at, NOW()) ELSE NULL END
-                  WHERE order_number = $1`,
-                [row.tcg_order_number, fulfillmentStatus]
-            ).catch(() => {});
-        }
+        await syncTcgShipment(row, { status: fulfillmentStatus, tracking: trackingNumber });
         return row;
     });
 }
