@@ -616,7 +616,7 @@ export async function sendOrderCancelledEmail(order, { reason, refundAmountCents
  * link to our website and offer them free store credit, like $5 ... if they log in, they can claim a one-time
  * redemption and spend it however they'd like."
  */
-export async function sendOutOfStockEmail(order, { refundAmountCents, claimUrl, creditCents } = {}) {
+export async function sendOutOfStockEmail(order, { refundAmountCents, claimUrl, creditCents, partial = false } = {}) {
     const resend = getResendClient();
     const to = recipientEmail(order);
     if (!resend || !to) return false;
@@ -626,7 +626,7 @@ export async function sendOutOfStockEmail(order, { refundAmountCents, claimUrl, 
         <h1>Sorry &mdash; we were out of that</h1>
         <p>${name ? `Hi ${escapeHtml(name.split(" ")[0])},` : "Hi,"}</p>
         <p>We went to pack order <strong>#${shortId(order.id)}</strong> and found we don&rsquo;t have it after all.
-           That&rsquo;s on us, and we&rsquo;re sorry.</p>
+           That&rsquo;s on us, and we&rsquo;re sorry.${partial ? " The rest of your order is unaffected and still on its way." : ""}</p>
         <ul>${itemsHtml(order.items_json)}</ul>
         ${refunded ? `<p>We&rsquo;ve refunded <strong>${money(refundAmountCents)}</strong> to your original payment method. It can take a few business days to show up.</p>` : ""}
         ${claimUrl ? `<p>For the trouble, here&rsquo;s <strong>${money(creditCents)} in store credit</strong>. Sign in (or make a free account) and it&rsquo;s yours to spend on anything, online or in the shop.</p>
@@ -638,7 +638,9 @@ export async function sendOutOfStockEmail(order, { refundAmountCents, claimUrl, 
         kind: "out_of_stock",
         orderId: order?.id || null,
         to,
-        subject: `Sorry, we were out of stock on order #${shortId(order.id)}`,
+        subject: partial
+            ? `Sorry, one card from order #${shortId(order.id)} was out of stock`
+            : `Sorry, we were out of stock on order #${shortId(order.id)}`,
         html,
     });
 }
