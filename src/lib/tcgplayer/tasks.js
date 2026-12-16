@@ -74,7 +74,18 @@ export async function delistStoreSales(orderId) {
               WHERE variation_id = $1`,
             [vid, qty]
         );
-        out.push({ variationId: vid, task: id });
+        out.push({ variationId: vid, task: id, name: li.name });
+    }
+    // The admin app does the delisting (tcgplayer/TcgSync.kt) when it opens, so tap-to-open is the trigger: until
+    // someone does, the card can still be bought on TCGplayer.
+    if (out.length) {
+        const { sendAdminPush } = await import("@/lib/push/send.js");
+        await sendAdminPush({
+            title: "Sold in store, still on TCGplayer",
+            body: `${out.map((o) => o.name).filter(Boolean).join(", ") || "A listed card"} · tap to take it off TCGplayer`,
+            route: "tcgplayer",
+            channels: ["full", "employee"],
+        }).catch(() => {});
     }
     return out;
 }

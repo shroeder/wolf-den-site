@@ -35,7 +35,7 @@ export async function nextJobs(limit = 5, { ignorePause = false } = {}) {
     await db.query(`UPDATE tcg_driver_session SET last_run_at = NOW() WHERE id = TRUE`).catch(() => {});
     const jobs = await db.query(
         `SELECT id, kind, payload FROM tcg_task
-          WHERE status = 'pending' AND kind IN ('fetch_order', 'mark_shipped') AND run_after <= NOW()
+          WHERE status = 'pending' AND kind IN ('fetch_order', 'mark_shipped', 'delist') AND run_after <= NOW()
           ORDER BY id LIMIT $1`,
         [limit]
     );
@@ -118,4 +118,29 @@ export async function listingsForReprice() {
           GROUP BY l.product_id ORDER BY l.product_id`
     );
     return rows.map((r) => ({ productId: Number(r.product_id), storePrice: r.store_price == null ? null : Number(r.store_price) }));
+}
+
+/** The app took sold-in-store copies off a TCGplayer listing (or couldn't). */
+export async function saveDelistResult(taskId, { ok, error, detail }) {
+    const task = await db.queryOne(`SELECT id, payload, attempts FROM tcg_task WHERE id = $1 AND kind = 'delist'`, [taskId]);
+    if (!task) return { ok: false, error: "no such task" };
+    if (ok) {
+        await db.query(
+            `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL, result = $2 WHERE id = $1`,
+            [taskId, JSON.stringify({ by: "app", detail: detail || null })]
+        );
+        return { ok: true };
+    }
+    // A card still listed after it sold at the counter can be bought twice, so a failure is said out loud at once.
+    await db.query(
+        `UPDATE tcg_task SET attempts = attempts + 1, last_error = $2, status = 'failed' WHERE id = $1`,
+        [taskId, String(error || "couldn't delist").slice(0, 500)]
+    );
+    const { sendAdminPush } = await import("@/lib/push/send.js");
+    await sendAdminPush({
+        title: "Take a card off TCGplayer by hand",
+        body: `Product ${task.payload?.productId} (${task.payload?.condition}) sold in store: ${String(error || "").slice(0, 80)}`,
+        channels: ["full"],
+    }).catch(() => {});
+    return { ok: true };
 }
