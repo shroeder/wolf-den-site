@@ -14,7 +14,7 @@ import { enqueueTcgTask } from "@/lib/tcgplayer/tasks.js";
 //
 // ⚠️ "LOST BETWEEN WORLDS" (Luke, 2026-12-16): TCGplayer answers "queued" and can take 20+ minutes to show a listing,
 // or never. So Square is zeroed at once (a card must not be sellable in both places), and the verify job checks
-// TCGplayer later: not live → the Square count is put back and the listing row closed, with a push saying so.
+// TCGplayer at 30 minutes and again an hour later: still not live → the Square count is put back and the listing row closed, with a push saying so.
 
 const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ";
 const GAMES = { pokemon: "Pokemon Single Card", magic: "Magic Single Card" };
@@ -116,6 +116,16 @@ export async function saveVerifyResult(taskId, { live }) {
     if (live) {
         await db.query(`UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"live":true}' WHERE id = $1`, [taskId]);
         return { ok: true };
+    }
+    // TCGplayer's queue has taken 20+ minutes on a busy night, so "not yet" gets a second look an hour later before
+    // anything is put back on the shelf. Restocking a card that then goes live would make it sellable twice.
+    const t = await db.queryOne(`SELECT attempts FROM tcg_task WHERE id = $1`, [taskId]);
+    if ((t?.attempts || 0) < 1) {
+        await db.query(
+            `UPDATE tcg_task SET attempts = attempts + 1, run_after = NOW() + INTERVAL '60 minutes', last_error = 'not live yet' WHERE id = $1`,
+            [taskId]
+        );
+        return { ok: true, retry: true };
     }
     const before = task.payload?.before || [];
     await setCounts(before, `tcg-unlist-${taskId}`);
