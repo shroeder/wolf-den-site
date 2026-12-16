@@ -1,0 +1,78 @@
+import "server-only";
+
+import { db } from "@/lib/db";
+
+// ── THE CHROME ADD-ON'S SIDE OF THE QUEUE ────────────────────────────────────────────────────────────────────
+// TCGplayer's login is behind a human check, so no server can sign in. Luke's always-on PC has Chrome signed in to
+// TCGplayer; an add-on there (Projects/tcg-driver/extension) asks this for work every minute, reads TCGplayer with
+// that signed-in browser, in the background (no tab, nothing on screen), and posts what it found back.
+//
+// Only `fetch_order` is handed out for now: it READS an order (address + fee) and changes nothing on TCGplayer.
+
+export function driverAuthorized(request) {
+    const secret = process.env.TCG_DRIVER_SECRET;
+    return Boolean(secret) && request.headers.get("x-driver-secret") === secret;
+}
+
+// Start/stop is a row, so Luke can say "stop it" from anywhere and it stops at the add-on's next check.
+export async function driverPaused() {
+    const row = await db.queryOne(`SELECT last_status FROM tcg_driver_session WHERE id = TRUE`).catch(() => null);
+    return row?.last_status === "paused";
+}
+
+export async function setDriverPaused(paused) {
+    await db.query(
+        `INSERT INTO tcg_driver_session (id, last_status, last_run_at) VALUES (TRUE, $1, NOW())
+         ON CONFLICT (id) DO UPDATE SET last_status = $1`,
+        [paused ? "paused" : "running"]
+    );
+}
+
+export async function nextJobs(limit = 5) {
+    if (await driverPaused()) return { paused: true, jobs: [] };
+    await db.query(`UPDATE tcg_driver_session SET last_run_at = NOW() WHERE id = TRUE`).catch(() => {});
+    const jobs = await db.query(
+        `SELECT id, kind, payload FROM tcg_task
+          WHERE status = 'pending' AND kind = 'fetch_order' AND run_after <= NOW()
+          ORDER BY id LIMIT $1`,
+        [limit]
+    );
+    return { paused: false, jobs };
+}
+
+/** The add-on read an order. `order` is TCGplayer's own order JSON (order-management-api). */
+export async function saveFetchedOrder(taskId, order) {
+    const task = await db.queryOne(`SELECT id, payload FROM tcg_task WHERE id = $1 AND kind = 'fetch_order'`, [taskId]);
+    if (!task) return { ok: false, error: "no such task" };
+    const orderNumber = task.payload?.order;
+    const a = order?.shippingAddress || {};
+    if (!orderNumber || order?.orderNumber !== orderNumber || !a.addressOne || !a.postalCode) {
+        await db.query(
+            `UPDATE tcg_task SET attempts = attempts + 1, last_error = $2,
+                    status = CASE WHEN attempts >= 2 THEN 'failed' ELSE 'pending' END,
+                    run_after = NOW() + INTERVAL '10 minutes' WHERE id = $1`,
+            [taskId, "order came back without an address"]
+        );
+        return { ok: false, error: "no address in the order" };
+    }
+    await db.query(
+        `UPDATE shop_orders SET customer_name = $2, shipping_name = $2, shipping_address_line1 = $3,
+                shipping_address_line2 = $4, shipping_city = $5, shipping_state = $6, shipping_postal_code = $7,
+                shipping_country = $8, updated_at = NOW()
+          WHERE tcg_order_number = $1 AND shipping_address_line1 IS NULL`,
+        [
+            orderNumber, a.recipientName || order.buyerName || null, a.addressOne, a.addressTwo || null,
+            a.city || null, a.territory || null, a.postalCode, a.country === "US" || !a.country ? "US" : a.country,
+        ]
+    );
+    const fee = Number(order?.transaction?.feeAmount);
+    if (Number.isFinite(fee)) {
+        await db.query(`UPDATE tcg_sale SET fee_cents = $2 WHERE order_number = $1`, [orderNumber, Math.round(fee * 100)]);
+    }
+    await db.query(
+        `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL,
+                result = $2 WHERE id = $1`,
+        [taskId, JSON.stringify({ by: "chrome", status: order.status || null })]
+    );
+    return { ok: true };
+}
