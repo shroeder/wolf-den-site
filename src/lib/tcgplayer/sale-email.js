@@ -55,11 +55,15 @@ export function parseTcgSaleEmail(text) {
 
     const items = [];
     const condAlt = CONDITIONS.join("|");
-    const lineRe = new RegExp(`^\\s*(\\d+)\\s+(.+)\\/((?:${condAlt})(?:\\s+Foil)?)\\s*$`, "i");
+    // ⚠️ ANY PRINTING after the base condition: Magic says "Near Mint Foil", Pokemon "Near Mint Holofoil", "Near Mint
+    // Reverse Holofoil", "Near Mint 1st Edition Holofoil". Only "Foil" was known, which dropped every item of the 6th and
+    // 7th sales (2026-12-16). The printing words never contain "/", so the card name keeps its own slashes.
+    const printing = "(?:\\s+[^/\\n]+?)?";
+    const lineRe = new RegExp(`^\\s*(\\d+)\\s+(.+)\\/((?:${condAlt})${printing})\\s*$`, "i");
     // The plain-text part puts the quantity on its OWN line ("1" then "Card/Near Mint"); the HTML part puts them
     // on one. Read both shapes — the first parser only knew the one-line form and dropped every item of the
     // 4th and 5th sales (2026-12-15).
-    const nameRe = new RegExp(`^\\s*(.+)\\/((?:${condAlt})(?:\\s+Foil)?)\\s*$`, "i");
+    const nameRe = new RegExp(`^\\s*(.+)\\/((?:${condAlt})${printing})\\s*$`, "i");
     const lines = t.split("\n").map((l) => l.trim()).filter(Boolean);
     for (let i = 0; i < lines.length; i++) {
         const m = lines[i].match(lineRe);
@@ -73,6 +77,26 @@ export function parseTcgSaleEmail(text) {
                 items.push({ qty: Number(lines[i]), name: n[1].trim(), condition: n[2].trim() });
                 i++;
             }
+        }
+    }
+
+    // ── SAFETY NET ──────────────────────────────────────────────────────────────────────────────────────────
+    // Twice now the email said something the strict reader didn't know (quantity on its own line; "Holofoil"), and
+    // both times the sale sat stuck with no cards. If the strict reader finds nothing, read the ORDER DETAILS block
+    // loosely: a line that is only a number, then "<card>/<anything>" — the card is everything before the LAST "/",
+    // which is where TCGplayer puts the condition. A guessed condition still rings the right card up; no cards rings
+    // up nothing.
+    if (!items.length) {
+        const start = lines.findIndex((l) => /^ORDER DETAILS$/i.test(l));
+        const end = lines.findIndex((l, i) => i > start && /^Remember to ship/i.test(l));
+        const block = start >= 0 ? lines.slice(start + 1, end > start ? end : undefined) : [];
+        for (let i = 0; i < block.length - 1; i++) {
+            if (!/^\d+$/.test(block[i])) continue;
+            const line = block[i + 1];
+            const cut = line.lastIndexOf("/");
+            if (cut <= 0) continue;
+            items.push({ qty: Number(block[i]), name: line.slice(0, cut).trim(), condition: line.slice(cut + 1).trim() || "Unknown" });
+            i++;
         }
     }
 

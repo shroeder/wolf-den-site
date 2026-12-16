@@ -27,12 +27,18 @@ const CONDITION_ABBR = {
 };
 
 async function findVariation(name, condition) {
-    const abbr = CONDITION_ABBR[String(condition || "").toLowerCase().replace(/\s+foil$/, "")] || "";
+    // The base condition only: "Near Mint Reverse Holofoil" is NM. The printing is not in our item names.
+    const c = String(condition || "").toLowerCase();
+    const base = Object.keys(CONDITION_ABBR).find((k) => c.startsWith(k));
+    const abbr = base ? CONDITION_ABBR[base] : "";
+    // A variation we know we listed (tcg_listing) beats a same-named one that merely happens to be at 0.
     const rows = await db.query(
-        `SELECT variation_id, name, price
-           FROM inventory_feed
-          WHERE (name ILIKE $1 || ' %' OR name ILIKE $1) AND quantity <= 0
-          ORDER BY (name ~* ('\\m' || $2 || '\\M')) DESC NULLS LAST, last_change_at DESC NULLS LAST
+        `SELECT f.variation_id, f.name, f.price
+           FROM inventory_feed f
+           LEFT JOIN tcg_listing l ON l.variation_id = f.variation_id AND l.active
+          WHERE (f.name ILIKE $1 || ' %' OR f.name ILIKE $1) AND f.quantity <= 0
+          ORDER BY (l.variation_id IS NOT NULL) DESC, (f.name ~* ('\\m' || $2 || '\\M')) DESC NULLS LAST,
+                   f.last_change_at DESC NULLS LAST
           LIMIT 1`,
         [name.replace(/[%_]/g, "\\$&"), abbr || "~none~"]
     );
