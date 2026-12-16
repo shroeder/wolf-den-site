@@ -74,6 +74,14 @@ export async function POST(request, { params }) {
                         .catch(() => {});
                 }
                 await enqueueTcgTask("refund", { order: order.tcg_order_number, reason }, `refund:${order.tcg_order_number}`);
+                // The admin app refunds on TCGplayer itself, from the phone's own TCGplayer sign-in, and only calls
+                // this AFTER it has read the order back refunded. Then the queued job is already done.
+                if (body?.tcgRefunded === true) {
+                    await db.query(
+                        `UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"by":"app"}' WHERE dedupe_key = $1`,
+                        [`refund:${order.tcg_order_number}`]
+                    );
+                }
                 const updated = await setShopOrderCancelled(id, { reason, refundId, refundAmountCents: sale?.total_cents ?? null });
                 return NextResponse.json({ order: updated, refundId, tcgRefundQueued: true });
             }
