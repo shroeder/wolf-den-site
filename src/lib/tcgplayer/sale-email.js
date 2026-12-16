@@ -56,9 +56,24 @@ export function parseTcgSaleEmail(text) {
     const items = [];
     const condAlt = CONDITIONS.join("|");
     const lineRe = new RegExp(`^\\s*(\\d+)\\s+(.+)\\/((?:${condAlt})(?:\\s+Foil)?)\\s*$`, "i");
-    for (const line of t.split("\n")) {
-        const m = line.match(lineRe);
-        if (m) items.push({ qty: Number(m[1]), name: m[2].trim(), condition: m[3].trim() });
+    // The plain-text part puts the quantity on its OWN line ("1" then "Card/Near Mint"); the HTML part puts them
+    // on one. Read both shapes — the first parser only knew the one-line form and dropped every item of the
+    // 4th and 5th sales (2026-12-15).
+    const nameRe = new RegExp(`^\\s*(.+)\\/((?:${condAlt})(?:\\s+Foil)?)\\s*$`, "i");
+    const lines = t.split("\n").map((l) => l.trim()).filter(Boolean);
+    for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(lineRe);
+        if (m) {
+            items.push({ qty: Number(m[1]), name: m[2].trim(), condition: m[3].trim() });
+            continue;
+        }
+        if (/^\d+$/.test(lines[i]) && i + 1 < lines.length) {
+            const n = lines[i + 1].match(nameRe);
+            if (n) {
+                items.push({ qty: Number(lines[i]), name: n[1].trim(), condition: n[2].trim() });
+                i++;
+            }
+        }
     }
 
     return {
