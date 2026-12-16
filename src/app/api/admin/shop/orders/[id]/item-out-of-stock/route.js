@@ -46,7 +46,12 @@ export async function POST(request, { params }) {
                 return NextResponse.json({ error: "Refund it on TCGplayer first." }, { status: 400 });
             }
 
-            const amountCents = Math.round(Number(line.lineTotalCents ?? (line.priceCents || 0) * (line.quantity || 1)));
+            // A TCGplayer line is refunded at what TCGplayer actually refunded: the sale email's split of the
+            // order across its lines does not always match TCGplayer's own (one order: $30.04 here, $31.70 there).
+            const tcgCents = Math.round(Number(body?.tcgRefundCents) || 0);
+            const amountCents = order.tcg_order_number && tcgCents > 0
+                ? tcgCents
+                : Math.round(Number(line.lineTotalCents ?? (line.priceCents || 0) * (line.quantity || 1)));
             let refundId = null;
             let refundError = null;
             const paymentId = order.tcg_order_number
