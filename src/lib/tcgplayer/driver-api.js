@@ -35,7 +35,7 @@ export async function nextJobs(limit = 5, { ignorePause = false } = {}) {
     await db.query(`UPDATE tcg_driver_session SET last_run_at = NOW() WHERE id = TRUE`).catch(() => {});
     const jobs = await db.query(
         `SELECT id, kind, payload FROM tcg_task
-          WHERE status = 'pending' AND kind IN ('fetch_order', 'mark_shipped', 'delist') AND run_after <= NOW()
+          WHERE status = 'pending' AND kind IN ('fetch_order', 'mark_shipped', 'delist', 'verify_listing') AND run_after <= NOW()
           ORDER BY id LIMIT $1`,
         [limit]
     );

@@ -13,6 +13,7 @@ import { squareFetch } from "@/lib/consignment/square.js";
 //   mark_shipped  { order, tracking?, carrier? }    "Add Tracking Number", or "Ship Without Tracking" if none
 //   refund        { order, reason }                 full refund on TCGplayer
 //   delist        { productId, condition, qty, variationId, why }   take copies off a TCGplayer listing
+//   verify_listing { productId, condition, price, before }   30 min after listing: live? else restock (listing.js)
 export async function enqueueTcgTask(kind, payload, dedupeKey) {
     const row = await db.queryOne(
         `INSERT INTO tcg_task (kind, payload, dedupe_key) VALUES ($1, $2, $3)

@@ -1,0 +1,134 @@
+import "server-only";
+
+import { squareFetch } from "@/lib/consignment/square";
+import { db } from "@/lib/db";
+import { enqueueTcgTask } from "@/lib/tcgplayer/tasks.js";
+
+// ── LISTING CARDS ON TCGPLAYER FROM THE ADMIN APP ────────────────────────────────────────────────────────────
+// The app (accounting_app tcgplayer/TcgList.kt) does the TCGplayer half from the phone's own sign-in: it reads each
+// candidate's TCGplayer listing page, picks the printing, prices it, and saves it. This file is the store half:
+//   candidates()  — singles in stock in Square, not consigned, not already listed, with a TCGplayer product id
+//                   (their Square SKU is "TCG-<productId>"), in the chosen game and price range;
+//   recordListed() — once TCGplayer accepted the save: stock to 0 in Square (listed = not on the shelf for sale),
+//                   a tcg_listing row, and a `verify_listing` job 30 minutes out.
+//
+// ⚠️ "LOST BETWEEN WORLDS" (Luke, 2026-12-16): TCGplayer answers "queued" and can take 20+ minutes to show a listing,
+// or never. So Square is zeroed at once (a card must not be sellable in both places), and the verify job checks
+// TCGplayer later: not live → the Square count is put back and the listing row closed, with a push saying so.
+
+const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ";
+const GAMES = { pokemon: "Pokemon Single Card", magic: "Magic Single Card" };
+const COND = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
+
+function conditionOf(name) {
+    const m = name.match(/\b(NM|LP|MP|HP|DMG)\b\s*$/i) || name.match(/\b(NM|LP|MP|HP|DMG)\b/i);
+    return m ? COND[m[1].toUpperCase()] : null;
+}
+
+export async function candidates({ game, min = 10, max = 50 }) {
+    const category = GAMES[game];
+    if (!category) throw new Error("game must be pokemon or magic");
+    const rows = await db.query(
+        `SELECT f.variation_id, f.name, f.price::float AS price, f.quantity
+           FROM inventory_feed f
+           LEFT JOIN tcg_listing l ON l.variation_id = f.variation_id AND l.active
+          WHERE f.category_names = $1 AND f.in_stock AND f.quantity > 0 AND NOT COALESCE(f.consigned, FALSE)
+            AND f.price BETWEEN $2 AND $3 AND l.variation_id IS NULL`,
+        [category, Number(min), Number(max)]
+    );
+    const out = [];
+    for (let i = 0; i < rows.length; i += 200) {
+        const chunk = rows.slice(i, i + 200);
+        const j = await squareFetch("/v2/catalog/batch-retrieve", {
+            method: "POST",
+            body: JSON.stringify({ object_ids: chunk.map((r) => r.variation_id) }),
+        });
+        const sku = Object.fromEntries((j?.objects || []).map((o) => [o.id, o.item_variation_data?.sku || ""]));
+        for (const r of chunk) {
+            const productId = Number((sku[r.variation_id] || "").match(/^TCG-(\d+)$/)?.[1]);
+            const condition = conditionOf(r.name);
+            // Near Mint only (Luke's rule for listing); "foil" in our name picks the Foil printing for Magic.
+            if (!productId || condition !== "Near Mint") continue;
+            const foil = /foil/i.test(r.name) && !/non-?foil/i.test(r.name);
+            out.push({ variationId: r.variation_id, productId, name: r.name, storePrice: r.price, qty: Number(r.quantity), condition, foil });
+        }
+    }
+    const listed = await db.queryOne(
+        `SELECT COALESCE(SUM(f.price * l.quantity), 0)::float AS v
+           FROM tcg_listing l JOIN inventory_feed f ON f.variation_id = l.variation_id WHERE l.active`
+    );
+    return { candidates: out, listedValue: Number(listed?.v || 0) };
+}
+
+async function setCounts(counts, key) {
+    if (!counts.length) return;
+    const now = new Date().toISOString();
+    await squareFetch("/v2/inventory/changes/batch-create", {
+        method: "POST",
+        body: JSON.stringify({
+            idempotency_key: key,
+            changes: counts.map(({ variationId, quantity }) => ({
+                type: "PHYSICAL_COUNT",
+                physical_count: {
+                    catalog_object_id: variationId, state: "IN_STOCK", location_id: LOCATION_ID,
+                    quantity: String(Math.max(0, Math.trunc(quantity))), occurred_at: now,
+                },
+            })),
+        }),
+    });
+}
+
+/** The app saved these on TCGplayer: take them off the shelf in Square, record them, and check back later. */
+export async function recordListed(items) {
+    const done = [];
+    for (const it of items || []) {
+        const variationIds = (it.variationIds || []).filter(Boolean);
+        if (!variationIds.length || !it.productId || !it.condition) continue;
+        const feed = await db.query(
+            `SELECT variation_id, quantity FROM inventory_feed WHERE variation_id = ANY($1)`, [variationIds]
+        );
+        const before = feed.map((f) => ({ variationId: f.variation_id, quantity: Number(f.quantity) || 0 }));
+        await setCounts(before.map((b) => ({ ...b, quantity: 0 })), `tcg-list-${it.productId}-${Date.now()}`);
+        for (const b of before) {
+            await db.query(
+                `INSERT INTO tcg_listing (variation_id, product_id, condition, quantity, active)
+                 VALUES ($1, $2, $3, $4, TRUE)
+                 ON CONFLICT (variation_id) DO UPDATE SET product_id = $2, condition = $3, quantity = $4, active = TRUE,
+                        ended_at = NULL, ended_reason = NULL, listed_at = NOW()`,
+                [b.variationId, it.productId, it.condition, Math.max(1, b.quantity)]
+            );
+        }
+        const id = await enqueueTcgTask(
+            "verify_listing",
+            { productId: it.productId, condition: it.condition, price: it.price, before },
+            `verify:${it.productId}:${it.condition}:${Date.now()}`
+        );
+        if (id) await db.query(`UPDATE tcg_task SET run_after = NOW() + INTERVAL '30 minutes' WHERE id = $1`, [id]);
+        done.push(it.productId);
+    }
+    return { ok: true, recorded: done.length };
+}
+
+/** The app checked a new listing on TCGplayer 30+ minutes later. Not live = put the cards back on the shelf. */
+export async function saveVerifyResult(taskId, { live }) {
+    const task = await db.queryOne(`SELECT id, payload FROM tcg_task WHERE id = $1 AND kind = 'verify_listing'`, [taskId]);
+    if (!task) return { ok: false, error: "no such task" };
+    if (live) {
+        await db.query(`UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"live":true}' WHERE id = $1`, [taskId]);
+        return { ok: true };
+    }
+    const before = task.payload?.before || [];
+    await setCounts(before, `tcg-unlist-${taskId}`);
+    await db.query(
+        `UPDATE tcg_listing SET active = FALSE, ended_at = NOW(), ended_reason = 'never_listed' WHERE variation_id = ANY($1)`,
+        [before.map((b) => b.variationId)]
+    );
+    await db.query(`UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"live":false,"restocked":true}' WHERE id = $1`, [taskId]);
+    const { sendAdminPush } = await import("@/lib/push/send.js");
+    await sendAdminPush({
+        title: "A TCGplayer listing didn't go up",
+        body: `Product ${task.payload?.productId} never appeared on TCGplayer, so it's back in stock in Square.`,
+        channels: ["full"],
+    }).catch(() => {});
+    return { ok: true };
+}
