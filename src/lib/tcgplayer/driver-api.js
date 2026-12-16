@@ -7,7 +7,8 @@ import { db } from "@/lib/db";
 // TCGplayer; an add-on there (Projects/tcg-driver/extension) asks this for work every minute, reads TCGplayer with
 // that signed-in browser, in the background (no tab, nothing on screen), and posts what it found back.
 //
-// Only `fetch_order` is handed out for now: it READS an order (address + fee) and changes nothing on TCGplayer.
+// Handed out: `fetch_order` (READS an order: address + fee) and `mark_shipped` (adds tracking, or ships with no
+// tracking for a stamped envelope). The add-on reads the order back after shipping and reports what TCGplayer shows.
 
 export function driverAuthorized(request) {
     const secret = process.env.TCG_DRIVER_SECRET;
@@ -33,7 +34,7 @@ export async function nextJobs(limit = 5) {
     await db.query(`UPDATE tcg_driver_session SET last_run_at = NOW() WHERE id = TRUE`).catch(() => {});
     const jobs = await db.query(
         `SELECT id, kind, payload FROM tcg_task
-          WHERE status = 'pending' AND kind = 'fetch_order' AND run_after <= NOW()
+          WHERE status = 'pending' AND kind IN ('fetch_order', 'mark_shipped') AND run_after <= NOW()
           ORDER BY id LIMIT $1`,
         [limit]
     );
@@ -74,5 +75,35 @@ export async function saveFetchedOrder(taskId, order) {
                 result = $2 WHERE id = $1`,
         [taskId, JSON.stringify({ by: "chrome", status: order.status || null })]
     );
+    return { ok: true };
+}
+
+/** The add-on tried to mark an order shipped. `verified` = it read the order back and TCGplayer shows it shipped. */
+export async function saveShipResult(taskId, { verified, error, order }) {
+    const task = await db.queryOne(`SELECT id, payload, attempts FROM tcg_task WHERE id = $1 AND kind = 'mark_shipped'`, [taskId]);
+    if (!task) return { ok: false, error: "no such task" };
+    if (verified) {
+        await db.query(
+            `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL, result = $2 WHERE id = $1`,
+            [taskId, JSON.stringify({ by: "chrome", status: order?.status || null, tracking: order?.trackingNumbers || null })]
+        );
+        return { ok: true };
+    }
+    // Shipping CHANGES TCGplayer, so a failure is never retried blind: once more after 15 minutes, then it stops and
+    // the shop is told to do that one by hand.
+    const giveUp = task.attempts >= 1;
+    await db.query(
+        `UPDATE tcg_task SET attempts = attempts + 1, last_error = $2,
+                status = $3, run_after = NOW() + INTERVAL '15 minutes' WHERE id = $1`,
+        [taskId, String(error || "not shipped on TCGplayer").slice(0, 500), giveUp ? "failed" : "pending"]
+    );
+    if (giveUp) {
+        const { sendAdminPush } = await import("@/lib/push/send.js");
+        await sendAdminPush({
+            title: "Mark shipped on TCGplayer by hand",
+            body: `${task.payload?.order}: the helper couldn't (${String(error || "").slice(0, 80)})`,
+            channels: ["full"],
+        }).catch(() => {});
+    }
     return { ok: true };
 }
