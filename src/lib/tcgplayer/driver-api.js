@@ -57,6 +57,24 @@ export async function saveFetchedOrder(taskId, order) {
         );
         return { ok: false, error: "no address in the order" };
     }
+    await saveOrderAddress(orderNumber, order);
+    await db.query(
+        `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL,
+                result = $2 WHERE id = $1`,
+        [taskId, JSON.stringify({ by: "chrome", status: order.status || null })]
+    );
+    return { ok: true };
+}
+
+/**
+ * TCGplayer's order JSON (order-management-api) → the ship card's name + address, and the real fee. Fills only an
+ * empty address: one typed in by hand is never overwritten. Used by the queue and by the app's "Get addresses".
+ */
+export async function saveOrderAddress(orderNumber, order) {
+    const a = order?.shippingAddress || {};
+    if (!orderNumber || order?.orderNumber !== orderNumber || !a.addressOne || !a.postalCode) {
+        return { ok: false, error: "no address in the order" };
+    }
     await db.query(
         `UPDATE shop_orders SET customer_name = $2, shipping_name = $2, shipping_address_line1 = $3,
                 shipping_address_line2 = $4, shipping_city = $5, shipping_state = $6, shipping_postal_code = $7,
@@ -72,9 +90,9 @@ export async function saveFetchedOrder(taskId, order) {
         await db.query(`UPDATE tcg_sale SET fee_cents = $2 WHERE order_number = $1`, [orderNumber, Math.round(fee * 100)]);
     }
     await db.query(
-        `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL,
-                result = $2 WHERE id = $1`,
-        [taskId, JSON.stringify({ by: "chrome", status: order.status || null })]
+        `UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"by":"app"}'
+          WHERE kind = 'fetch_order' AND status <> 'done' AND payload->>'order' = $1`,
+        [orderNumber]
     );
     return { ok: true };
 }
