@@ -107,3 +107,14 @@ export async function saveShipResult(taskId, { verified, error, order }) {
     }
     return { ok: true };
 }
+
+/** For "Reprice all": every product we list, with the store (Square) price as the guard rail. */
+export async function listingsForReprice() {
+    const rows = await db.query(
+        `SELECT l.product_id, MAX(f.price)::float AS store_price
+           FROM tcg_listing l LEFT JOIN inventory_feed f ON f.variation_id = l.variation_id
+          WHERE l.active AND l.product_id IS NOT NULL
+          GROUP BY l.product_id ORDER BY l.product_id`
+    );
+    return rows.map((r) => ({ productId: Number(r.product_id), storePrice: r.store_price == null ? null : Number(r.store_price) }));
+}
