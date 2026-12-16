@@ -8,8 +8,8 @@
 // read it back with `JSON.stringify(window.__rp)` until running is false.
 //
 // THE RULE (Luke): be the cheapest by a cent, shipping included. When we're already cheapest, come up to a cent
-// under the next seller. Never under $10 ($8 for Magic), never under half the store price or 70% of the current
-// price in one go, never over 1.3x the store price or $1,000, nothing under 2 cents, and the listed total stays
+// under the next seller. Never under $10 ($8 for Magic), never under 70% of the current price in one go (under the store
+// price is fine), never over 1.3x the store price or $1,000, nothing under 2 cents, and the listed total stays
 // under $4,950 (TCGplayer Level 2 caps the store at $5,000 and LOCKS it past that).
 //
 // ⚠️ ONE SAVE PER LOAD of the product's manage page: the page is fetched right before each save, always.
@@ -57,7 +57,7 @@ window.__rp = { running: true, n: 0, lowest: 0, changed: [], held: 0, fail: [], 
       if (row.SellerHasLowestPrice) R.lowest++;
       if (!other) continue;
       const min = row.CategoryName === "Magic" ? 8 : 10;
-      const lo = Math.max(min, 0.5 * store, 0.7 * our), hi = Math.min(1.3 * store, 1000);
+      const lo = Math.max(min, 0.7 * our), hi = Math.min(1.3 * store, 1000);
       if (hi < lo) { R.held++; continue; }
       const want = r2(other - 0.01 - ship);
       const to = r2(Math.min(hi, Math.max(lo, want)));
