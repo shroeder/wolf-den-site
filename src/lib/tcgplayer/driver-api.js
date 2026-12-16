@@ -29,8 +29,9 @@ export async function setDriverPaused(paused) {
     );
 }
 
-export async function nextJobs(limit = 5) {
-    if (await driverPaused()) return { paused: true, jobs: [] };
+export async function nextJobs(limit = 5, { ignorePause = false } = {}) {
+    // The pause switch is the Chrome add-on's; the admin app works the queue when a person opens it.
+    if (!ignorePause && (await driverPaused())) return { paused: true, jobs: [] };
     await db.query(`UPDATE tcg_driver_session SET last_run_at = NOW() WHERE id = TRUE`).catch(() => {});
     const jobs = await db.query(
         `SELECT id, kind, payload FROM tcg_task
