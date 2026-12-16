@@ -111,6 +111,18 @@ export async function POST(request) {
             const square = await syncTcgSalesToSquare().catch((err) => [{ error: String(err?.message || err) }]);
             // Into the app's Orders screen, after Square so each line carries its matched catalog item and image.
             await queueTcgSalesForShipping().catch((err) => logger.warn("tcg ship queue failed", { message: String(err?.message || err) }));
+            // ⚠️ A sale that did not make it into Square never reaches the ship list either, and nothing else
+            // would say so — sales 4 and 5 sat stuck for hours because the email changed shape. Say it out loud.
+            const after = await db.queryOne(
+                `SELECT square_payment_id, square_error FROM tcg_sale WHERE order_number = $1`, [sale.orderNumber]
+            ).catch(() => null);
+            if (!after?.square_payment_id) {
+                await sendAdminPush({
+                    title: "TCGplayer sale needs a look",
+                    body: `${sale.orderNumber}: ${after?.square_error || (sale.items.length ? "not rung up in Square" : "couldn't read the cards from the email")}. It's not on the ship list yet.`,
+                    channels: ["full"],
+                }).catch(() => {});
+            }
             logger.info("tcg sale recorded", { order: sale.orderNumber, items: sale.items.length, square });
             return NextResponse.json({ ok: true, kind, order: sale.orderNumber });
         } catch (err) {
