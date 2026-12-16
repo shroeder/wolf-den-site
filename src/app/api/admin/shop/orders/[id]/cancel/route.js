@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 import { refundSquarePayment, restockInventoryForCancel } from "@/lib/consignment/square";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { getOrderCreditApplied, refundOrderCredit } from "@/lib/marketplace/store-credit.js";
-import { sendOrderCancelledEmail } from "@/lib/shop-order-email.js";
+import { sendOrderCancelledEmail, sendOutOfStockEmail } from "@/lib/shop-order-email.js";
+import { APOLOGY_CREDIT_CENTS, apologyCreditToken, zeroOutOrderStock } from "@/lib/shop/out-of-stock.js";
+import { SITE_URL } from "@/lib/site";
 import { getShopOrderById, setShopOrderCancelled } from "@/lib/shop-orders";
 import { enqueueTcgTask } from "@/lib/tcgplayer/tasks.js";
 import { db } from "@/lib/db";
@@ -33,7 +35,23 @@ export async function POST(request, { params }) {
             const reason = String(body?.reason || "").trim();
             // Restock defaults to true; the owner unchecks it for the rare lost-in-shipping case where
             // the item won't come back, so we shouldn't put it back in Square as sellable.
-            const restock = body?.restock !== false;
+            // OUT OF STOCK: we sold a card we don't have. Nothing goes back on the shelf; the opposite: its count
+            // goes to 0 in Square and it comes off TCGplayer (src/lib/shop/out-of-stock.js). A website buyer gets
+            // an apology and $5 of store credit instead of the plain cancelled email.
+            const outOfStock = body?.outOfStock === true;
+            const restock = !outOfStock && body?.restock !== false;
+            const zeroStock = async () => {
+                if (!outOfStock) return;
+                try {
+                    const r = await zeroOutOrderStock(order);
+                    logger.info("shop.order.cancel.out_of_stock", { orderId: order.id, ...r });
+                } catch (e) {
+                    logger.warn("shop.order.cancel.zero_stock_failed", {
+                        orderId: order.id,
+                        errorMessage: e instanceof Error ? e.message : "unknown_error",
+                    });
+                }
+            };
 
             if (!reason) {
                 return NextResponse.json({ error: "A cancellation reason is required." }, { status: 400 });
@@ -83,6 +101,7 @@ export async function POST(request, { params }) {
                     );
                 }
                 const updated = await setShopOrderCancelled(id, { reason, refundId, refundAmountCents: sale?.total_cents ?? null });
+                await zeroStock();
                 return NextResponse.json({ order: updated, refundId, tcgRefundQueued: true });
             }
             if (order.fulfillment_status === "cancelled" && order.refund_id) {
@@ -144,9 +163,20 @@ export async function POST(request, { params }) {
 
             const updated = await setShopOrderCancelled(id, { reason, refundId, refundAmountCents });
 
+            await zeroStock();
+
             // Tell the customer why + confirm the refund (best-effort).
             try {
-                await sendOrderCancelledEmail(updated, { reason, refundAmountCents });
+                if (outOfStock) {
+                    const token = await apologyCreditToken(order.id);
+                    await sendOutOfStockEmail(updated, {
+                        refundAmountCents,
+                        creditCents: APOLOGY_CREDIT_CENTS,
+                        claimUrl: `${SITE_URL}/marketplace/credit/gift/${token}`,
+                    });
+                } else {
+                    await sendOrderCancelledEmail(updated, { reason, refundAmountCents });
+                }
             } catch (emailError) {
                 logger.warn("shop.order.cancel.email_failed", {
                     orderId: order.id,

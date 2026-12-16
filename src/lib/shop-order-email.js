@@ -612,6 +612,38 @@ export async function sendOrderCancelledEmail(order, { reason, refundAmountCents
 }
 
 /**
+ * We sold a card we did not have. Luke, 2026-12-16: "refund them ... send them an apology email and send them a
+ * link to our website and offer them free store credit, like $5 ... if they log in, they can claim a one-time
+ * redemption and spend it however they'd like."
+ */
+export async function sendOutOfStockEmail(order, { refundAmountCents, claimUrl, creditCents } = {}) {
+    const resend = getResendClient();
+    const to = recipientEmail(order);
+    if (!resend || !to) return false;
+    const name = buyerName(order);
+    const refunded = Number(refundAmountCents || 0) > 0;
+    const html = shellHtml(`
+        <h1>Sorry &mdash; we were out of that</h1>
+        <p>${name ? `Hi ${escapeHtml(name.split(" ")[0])},` : "Hi,"}</p>
+        <p>We went to pack order <strong>#${shortId(order.id)}</strong> and found we don&rsquo;t have it after all.
+           That&rsquo;s on us, and we&rsquo;re sorry.</p>
+        <ul>${itemsHtml(order.items_json)}</ul>
+        ${refunded ? `<p>We&rsquo;ve refunded <strong>${money(refundAmountCents)}</strong> to your original payment method. It can take a few business days to show up.</p>` : ""}
+        ${claimUrl ? `<p>For the trouble, here&rsquo;s <strong>${money(creditCents)} in store credit</strong>. Sign in (or make a free account) and it&rsquo;s yours to spend on anything, online or in the shop.</p>
+        ${buttonHtml(claimUrl, `Claim your ${money(creditCents)}`)}` : ""}
+        <p>Browse what we do have at <a href="${SITE_URL}/shop">wolfdengamingmn.com</a>.</p>
+        ${footerHtml()}
+    `);
+    return deliver({
+        kind: "out_of_stock",
+        orderId: order?.id || null,
+        to,
+        subject: `Sorry, we were out of stock on order #${shortId(order.id)}`,
+        html,
+    });
+}
+
+/**
  * Some of an order could not be filled, so those lines were refunded and the rest handed over anyway.
  *
  * ⚠️ NOT sendOrderCancelledEmail, WHICH IS THE ONE THAT WAS ALREADY HERE AND IS WRONG FOR THIS. That one

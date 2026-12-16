@@ -183,7 +183,7 @@ export async function squareFetch(path, init = {}) {
     }
 }
 
-function getSquareLocationId() {
+export function getSquareLocationId() {
     const locationId = process.env.SQUARE_LOCATION_ID;
 
     squareLogger.info("square.location.env.validation.started", {
