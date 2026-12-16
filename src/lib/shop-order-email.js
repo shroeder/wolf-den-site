@@ -111,7 +111,8 @@ export function trackingCarrierFor(order) {
 
 function trackingHtml(order) {
     const tracking = String(order?.tracking_number || "").trim();
-    if (!tracking) return "";
+    // A stamped envelope has no tracking. Say so, and when to expect it, instead of saying nothing.
+    if (!tracking) return `<p>It went out by first-class mail without tracking, so expect it in 3&ndash;5 business days.</p>`;
     const carrier = trackingCarrierFor(order);
     const url = trackingUrlFor(carrier, tracking);
 
