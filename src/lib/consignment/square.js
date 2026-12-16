@@ -514,7 +514,7 @@ export async function getInventoryCounts(variationIds) {
 // Luke, 2026-11-13: "we need something in both apps to manually verify what we have for singles, that way we
 // can conclusively say what we dont have."
 //
-// ⚠️ IN_STOCK -> NONE, NOT IN_STOCK -> SOLD, AND THE DIFFERENCE IS THE BOOKS. A write-off is a unit that is
+// ⚠️ IN_STOCK -> WASTE, NOT IN_STOCK -> SOLD, AND THE DIFFERENCE IS THE BOOKS. A write-off is a unit that is
 // simply gone: no customer, no money, no revenue line. Recording it as SOLD would consume the card's FIFO
 // cost layer as cost-of-goods against a sale that never happened, which shows up as margin on revenue that
 // does not exist — stock-moves.js already reads IN_STOCK -> NONE as exactly this, "a unit that is simply
@@ -536,8 +536,10 @@ export async function writeOffInventory(items, { idempotencyKey } = {}) {
             adjustment: {
                 catalog_object_id: catalogObjectId,
                 location_id: locationId,
+                // WASTE, not NONE: Square refuses IN_STOCK -> NONE ("Unsupported adjustment state transition",
+                // Eric's first write-off, 2026-12-16). stock-moves.js reads WASTE as "simply gone" too.
                 from_state: "IN_STOCK",
-                to_state: "NONE",
+                to_state: "WASTE",
                 quantity: String(quantity),
                 occurred_at: occurredAt,
             },
