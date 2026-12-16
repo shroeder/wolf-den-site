@@ -5,6 +5,8 @@ import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { getOrderCreditApplied, refundOrderCredit } from "@/lib/marketplace/store-credit.js";
 import { sendOrderCancelledEmail } from "@/lib/shop-order-email.js";
 import { getShopOrderById, setShopOrderCancelled } from "@/lib/shop-orders";
+import { enqueueTcgTask } from "@/lib/tcgplayer/tasks.js";
+import { db } from "@/lib/db";
 import { withRequestLogging } from "@/lib/server-logger";
 
 export const runtime = "nodejs";
@@ -41,12 +43,39 @@ export async function POST(request, { params }) {
             if (!order) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
-            // A TCGplayer sale was paid on TCGplayer; there is no card here to refund. Cancel it there.
+            // ── A TCGPLAYER SALE ────────────────────────────────────────────────────────────────────────
+            // The buyer paid TCGplayer, so the refund itself happens THERE: it is queued for the TCGplayer
+            // driver (src/lib/tcgplayer/tasks.js). Here we undo our side — the Square sale that recorded it
+            // (an EXTERNAL "TCGplayer" payment, so no card is touched), and the stock if the card is back.
             if (order.tcg_order_number) {
-                return NextResponse.json(
-                    { error: "This is a TCGplayer order — cancel and refund it on TCGplayer, then archive it here." },
-                    { status: 409 }
+                if (order.fulfillment_status === "cancelled") return NextResponse.json({ order, alreadyCancelled: true });
+                const sale = await db.queryOne(
+                    `SELECT square_payment_id, total_cents FROM tcg_sale WHERE order_number = $1`, [order.tcg_order_number]
                 );
+                let refundId = null;
+                if (sale?.square_payment_id) {
+                    try {
+                        const refund = await refundSquarePayment({
+                            paymentId: sale.square_payment_id,
+                            amountCents: sale.total_cents,
+                            reason,
+                            idempotencyKey: `tcg-cancel-${order.id}`,
+                        });
+                        refundId = refund?.id || null;
+                    } catch (refundError) {
+                        logger.warn("shop.order.cancel.tcg_square_refund_failed", {
+                            orderId: order.id,
+                            errorMessage: refundError instanceof Error ? refundError.message : "unknown_error",
+                        });
+                    }
+                }
+                if (restock) {
+                    await restockInventoryForCancel(parseItems(order.items_json), { idempotencyKey: `cancel-${order.id}` })
+                        .catch(() => {});
+                }
+                await enqueueTcgTask("refund", { order: order.tcg_order_number, reason }, `refund:${order.tcg_order_number}`);
+                const updated = await setShopOrderCancelled(id, { reason, refundId, refundAmountCents: sale?.total_cents ?? null });
+                return NextResponse.json({ order: updated, refundId, tcgRefundQueued: true });
             }
             if (order.fulfillment_status === "cancelled" && order.refund_id) {
                 return NextResponse.json({ order, alreadyCancelled: true });

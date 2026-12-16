@@ -61,6 +61,16 @@ export async function queueTcgSaleForShipping(orderNumber) {
     );
     const id = row?.id || (await db.queryOne(`SELECT id FROM shop_orders WHERE tcg_order_number = $1`, [orderNumber]))?.id;
     if (id) await db.query(`UPDATE tcg_sale SET shop_order_id = $2 WHERE order_number = $1`, [orderNumber, id]);
+    // The address and TCGplayer's real fee are only on its order page: the driver copies them over.
+    const { enqueueTcgTask } = await import("@/lib/tcgplayer/tasks.js");
+    await enqueueTcgTask("fetch_order", { order: orderNumber }, `fetch:${orderNumber}`).catch(() => {});
+    // Sold there, so these copies are no longer listed.
+    for (const vid of ids) {
+        await db.query(
+            `UPDATE tcg_listing SET active = FALSE, quantity = 0, ended_at = NOW(), ended_reason = 'sold_tcg'
+              WHERE variation_id = $1 AND active`, [vid]
+        ).catch(() => {});
+    }
     return id;
 }
 

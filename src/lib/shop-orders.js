@@ -408,6 +408,16 @@ export async function setShopOrderFulfillment(orderId, { fulfillmentStatus, trac
         [orderId, toNullableText(fulfillmentStatus), toNullableText(trackingNumber), toNullableText(carrier)]
     ).then(async (row) => {
         // Keep the TCGplayer sale's own record in step, so "what still needs shipping" has one answer.
+        // ...and tell TCGplayer, through the driver queue. Keyed on the tracking number too, so adding a number
+        // after the order was first marked shipped still goes through.
+        if (row?.tcg_order_number && row.fulfillment_status === "shipped" && (fulfillmentStatus === "shipped" || trackingNumber)) {
+            const { enqueueTcgTask } = await import("@/lib/tcgplayer/tasks.js");
+            await enqueueTcgTask(
+                "mark_shipped",
+                { order: row.tcg_order_number, tracking: row.tracking_number || null, carrier: row.shipping_carrier || null },
+                `ship:${row.tcg_order_number}:${row.tracking_number || "none"}`
+            ).catch(() => {});
+        }
         if (row?.tcg_order_number && fulfillmentStatus) {
             await db.query(
                 `UPDATE tcg_sale SET shipped_at = CASE WHEN $2 = 'shipped' THEN COALESCE(shipped_at, NOW()) ELSE NULL END

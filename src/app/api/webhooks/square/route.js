@@ -8,6 +8,7 @@ import {
 } from "@/lib/mystery-bags";
 import { INVENTORY_EVENT_TYPES } from "@/lib/product-alerts/state";
 import { reconcileIfDue } from "@/lib/inventory-feed/reconcile";
+import { delistStoreSales } from "@/lib/tcgplayer/tasks.js";
 import { withRequestLogging } from "@/lib/server-logger";
 import { db } from "@/lib/db";
 import { awardPurchaseXp, resolveBuyerId } from "@/lib/marketplace/xp";
@@ -393,6 +394,17 @@ export async function POST(request) {
                 logger.info("webhooks.square.loyalty", { eventType, ...res });
             } catch (error) {
                 logger.error("webhooks.square.loyalty.failure", error, { eventType });
+            }
+
+            // A card listed on TCGplayer sold at the counter: queue taking it off TCGplayer. Best-effort.
+            try {
+                const pay = payload?.data?.object?.payment;
+                if (pay?.status === "COMPLETED" && pay?.order_id) {
+                    const res = await delistStoreSales(pay.order_id);
+                    if (res.length) logger.info("webhooks.square.tcg_delist", { orderId: pay.order_id, queued: res.length });
+                }
+            } catch (error) {
+                logger.error("webhooks.square.tcg_delist.failure", error, { eventType });
             }
 
             // In-store store-credit redemption (custom tender) alert + auto-deduct. Additive + independent of
