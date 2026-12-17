@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { getShopOrderById } from "@/lib/shop-orders";
 import { buildParcel, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
-import { shippingBoxFor } from "@/lib/shipping/own-shipping";
+import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 import { withRequestLogging } from "@/lib/server-logger";
 
 export const runtime = "nodejs";
@@ -49,8 +49,17 @@ export async function POST(request, { params }) {
                 items: order.items_json || [],
                 parcel,
             });
+            // The rate the Buy button will buy: the SAME pick as label/route.js (the service the buyer paid for,
+            // else Ground Advantage, else the first USPS rate). Luke, 2026-12-17: "We really need to know how
+            // much it's going to cost before we do it." The app shows this on the button.
+            const usps = (quoted?.rates || []).filter((r) => /usps/i.test(r.carrier));
+            const wanted = (shippingServiceByEasyPostName(order.shipping_service) || shippingServiceFor(null)).easyPost;
+            const pick = usps.find((r) => r.service.toLowerCase() === wanted.toLowerCase())
+                || usps.find((r) => /groundadvantage/i.test(r.service))
+                || usps[0];
             return NextResponse.json({
                 parcel,
+                willBuy: pick ? { service: pick.service, cents: pick.amountCents, days: pick.deliveryDays } : null,
                 chargedCustomerCents: Number(order.shipping_cents) || 0,
                 rates: (quoted?.rates || []).filter((r) => /usps/i.test(r.carrier))
                     .map((r) => ({ service: r.service, cents: r.amountCents, days: r.deliveryDays })),
