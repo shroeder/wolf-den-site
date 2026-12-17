@@ -39,8 +39,13 @@ export function serializeShopOrderForAdmin(o) {
         // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
         // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
         tcgOrderNumber: o.tcg_order_number || null,
+        // ⚠️ TCGPLAYER REQUIRES TRACKING AT $49.99 AND UP: its ship-without-tracking call answers 400 and the
+        // order can never be marked shipped, so it is never paid. 2026-12-17: Morpeko and Khan went out in stamped
+        // envelopes and had to be fetched back from the post office. Such an order ships on a bought label only.
+        tcgTrackingRequired: tcgTrackingRequired(o),
         // A stamped envelope instead of a bought label: one 4x6 sticker with both addresses (envelope-label.js).
-        envelopeLabelUrl: o.fulfillment_mode === "shipping" && o.shipping_address_line1 ? envelopeLabelUrl(o.id) : null,
+        envelopeLabelUrl: o.fulfillment_mode === "shipping" && o.shipping_address_line1 && !tcgTrackingRequired(o)
+            ? envelopeLabelUrl(o.id) : null,
         tcgShipBy: o.tcg_ship_by ? new Date(o.tcg_ship_by).toISOString().slice(0, 10) : null,
         tcgOrderUrl: o.tcg_order_number
             ? `https://sellerportal.tcgplayer.com/orders/${encodeURIComponent(o.tcg_order_number)}`
@@ -89,6 +94,11 @@ function toNullableText(value) {
     const normalized = String(value).trim();
 
     return normalized || null;
+}
+
+/** A TCGplayer order of $49.99 or more: TCGplayer won't accept it as shipped without tracking. */
+export function tcgTrackingRequired(o) {
+    return Boolean(o?.tcg_order_number) && Number(o?.total_cents || 0) >= 4999;
 }
 
 export async function createPendingShopOrder({

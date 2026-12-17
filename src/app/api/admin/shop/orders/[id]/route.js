@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
-import { getShopOrderById, setShopOrderFulfillment, setShopOrderArchived } from "@/lib/shop-orders";
+import { getShopOrderById, setShopOrderFulfillment, setShopOrderArchived, tcgTrackingRequired } from "@/lib/shop-orders";
 import { sendOrderCancelledEmail, sendOrderConfirmationEmail, sendOrderStatusEmail } from "@/lib/shop-order-email.js";
 import { parseTrackingFromScan } from "@/lib/shipping/tracking-scan.js";
 import { withRequestLogging } from "@/lib/server-logger";
@@ -85,6 +85,13 @@ export async function PATCH(request, { params }) {
             // "Ready" twice, or saving a tracking number on an already-shipped order, must not re-notify
             // the customer.
             const previous = await getShopOrderById(id);
+            // No tracking, no "shipped", on a TCGplayer order of $49.99+ (tcgTrackingRequired in shop-orders.js).
+            if (fulfillmentStatus === "shipped" && tcgTrackingRequired(previous)
+                && !(trackingNumber || previous?.tracking_number)) {
+                return NextResponse.json({
+                    error: "TCGplayer needs tracking on orders $49.99 and up. Buy a label for a bubble mailer first.",
+                }, { status: 400 });
+            }
 
             // ── WHICH CARRIER ACTUALLY HAS THE PARCEL ───────────────────────────────────────────
             // Luke, while EasyPost is blocked: "we are manually doing shipping using usps and we gota
