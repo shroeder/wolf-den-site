@@ -42,6 +42,12 @@ export async function POST(request, { params }) {
             const line = items.find((i) => String(i?.catalogObjectId || "") === cid);
             if (!line) return NextResponse.json({ error: "That card isn't on this order." }, { status: 400 });
             if (line.outOfStock) return NextResponse.json({ order, already: true });
+            // SHORT SOME COPIES, NOT THE WHOLE LINE. Luke, 2026-12-17: an order for 2 Clefairy, "I only have one".
+            // `quantity` is how many we're short; fewer than the line's quantity keeps the line, with what's left.
+            const lineQty = Math.max(1, Math.round(Number(line.quantity) || 1));
+            const shortQty = Math.min(lineQty, Math.max(1, Math.round(Number(body?.quantity) || lineQty)));
+            const wholeLine = shortQty >= lineQty;
+            const unitCents = Math.round(Number(line.priceCents ?? (Number(line.lineTotalCents) || 0) / lineQty) || 0);
             if (order.tcg_order_number && body?.tcgRefunded !== true) {
                 return NextResponse.json({ error: "Refund it on TCGplayer first." }, { status: 400 });
             }
@@ -51,7 +57,7 @@ export async function POST(request, { params }) {
             const tcgCents = Math.round(Number(body?.tcgRefundCents) || 0);
             const amountCents = order.tcg_order_number && tcgCents > 0
                 ? tcgCents
-                : Math.round(Number(line.lineTotalCents ?? (line.priceCents || 0) * (line.quantity || 1)));
+                : (wholeLine ? Math.round(Number(line.lineTotalCents ?? unitCents * lineQty)) : unitCents * shortQty);
             let refundId = null;
             let refundError = null;
             const paymentId = order.tcg_order_number
@@ -64,7 +70,7 @@ export async function POST(request, { params }) {
                         amountCents,
                         reason: `Out of stock: ${line.name}`.slice(0, 190),
                         // Square caps the key at 45 characters; a hash keeps two cards of one order apart.
-                        idempotencyKey: `oos-${createHash("sha1").update(`${order.id}:${cid}`).digest("hex")}`,
+                        idempotencyKey: `oos-${createHash("sha1").update(`${order.id}:${cid}${line.shortQuantity ? `:${line.shortQuantity}` : ""}`).digest("hex")}`,
                     });
                     refundId = refund?.id || null;
                 } catch (e) {
@@ -78,7 +84,16 @@ export async function POST(request, { params }) {
             }
 
             const updatedItems = items.map((i) => (String(i?.catalogObjectId || "") === cid
-                ? { ...i, outOfStock: true, refundedCents: amountCents, refundId }
+                ? (wholeLine
+                    ? { ...i, outOfStock: true, refundedCents: (i.refundedCents || 0) + amountCents, refundId }
+                    : {
+                        ...i,
+                        quantity: lineQty - shortQty,
+                        ...(i.lineTotalCents != null ? { lineTotalCents: unitCents * (lineQty - shortQty) } : {}),
+                        shortQuantity: (i.shortQuantity || 0) + shortQty,
+                        refundedCents: (i.refundedCents || 0) + amountCents,
+                        refundId,
+                    })
                 : i));
             const updated = await db.queryOne(
                 `UPDATE shop_orders SET items_json = $2, refund_amount_cents = COALESCE(refund_amount_cents, 0) + $3, updated_at = NOW()
@@ -86,7 +101,7 @@ export async function POST(request, { params }) {
                 [order.id, JSON.stringify(updatedItems), refundId ? amountCents : 0]
             );
 
-            const stock = await zeroOutOrderStock({ id: `${order.id}-${cid}`, items_json: [line] })
+            const stock = await zeroOutOrderStock({ id: `${order.id}-${cid}-${shortQty}-${line.shortQuantity || 0}`, items_json: [line] })
                 .catch((e) => ({ error: e instanceof Error ? e.message : "unknown_error" }));
 
             let emailed = false;
@@ -103,7 +118,7 @@ export async function POST(request, { params }) {
                     logger.warn("shop.order.item_oos.email_failed", { orderId: order.id, errorMessage: e instanceof Error ? e.message : "unknown_error" });
                 }
             }
-            logger.info("shop.order.item_oos", { orderId: order.id, cid, amountCents, refundId, emailed });
+            logger.info("shop.order.item_oos", { orderId: order.id, cid, shortQty, wholeLine, amountCents, refundId, emailed });
             return NextResponse.json({ ok: true, refundId, refundError, amountCents, stock, emailed });
         } catch (error) {
             return internalError(error, { event: "admin.shop.order.item_oos.failure" });
