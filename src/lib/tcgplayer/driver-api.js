@@ -106,6 +106,16 @@ export async function saveShipResult(taskId, { verified, error, order }) {
             `UPDATE tcg_task SET status = 'done', done_at = NOW(), last_error = NULL, result = $2 WHERE id = $1`,
             [taskId, JSON.stringify({ by: "chrome", status: order?.status || null, tracking: order?.trackingNumbers || null })]
         );
+        // Shipped here AND on TCGplayer: nothing left to do with it, so off the Orders screen. Luke, 2026-12-17:
+        // a bought label marks it shipped on TCGplayer, "but it should also archive the order". Same end state as
+        // the card's own "Mark shipped on TCGplayer" button.
+        if (task.payload?.order) {
+            await db.query(
+                `UPDATE shop_orders SET archived_at = NOW(), updated_at = NOW()
+                  WHERE tcg_order_number = $1 AND fulfillment_status = 'shipped' AND archived_at IS NULL`,
+                [task.payload.order]
+            );
+        }
         return { ok: true };
     }
     // Shipping CHANGES TCGplayer, so a failure is never retried blind: once more after 15 minutes, then it stops and
