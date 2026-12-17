@@ -35,7 +35,10 @@ export function serializeShopOrderForAdmin(o) {
         // Any shipped order can have its label bought now: the shipment is created at the scale if checkout
         // did not make one. The estimate prefills the weight box; the service is what the buyer paid for.
         // A TCGplayer order has no address here (it is on TCGplayer's packing slip), so no label can be bought.
-        canBuyLabel: o.fulfillment_mode === "shipping" && !(o.tcg_order_number && !o.shipping_address_line1),
+        // ⚠️ AND A TCGPLAYER ORDER UNDER $49.99 GETS NO LABEL AT ALL: it goes in a stamped envelope. Luke,
+        // 2026-12-17: "we don't want to accidentally spend more money than we need to." The label route refuses too.
+        canBuyLabel: o.fulfillment_mode === "shipping" && !(o.tcg_order_number && !o.shipping_address_line1)
+            && !(o.tcg_order_number && !tcgTrackingRequired(o)),
         // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
         // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
         tcgOrderNumber: o.tcg_order_number || null,

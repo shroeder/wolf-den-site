@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
-import { getShopOrderById, setShopOrderShipment, setShopOrderShippingLabel } from "@/lib/shop-orders";
+import { getShopOrderById, setShopOrderShipment, setShopOrderShippingLabel, tcgTrackingRequired } from "@/lib/shop-orders";
 import { sendOrderStatusEmail } from "@/lib/shop-order-email.js";
 import { buildParcel, buyShippingLabel, getShipment, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
 import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
@@ -123,6 +123,11 @@ export async function POST(request, { params }) {
             if (order.shipping_label_url) {
                 // Already purchased — return it rather than buying a second label.
                 return NextResponse.json({ order, labelUrl: order.shipping_label_url, alreadyBought: true });
+            }
+
+            // A TCGplayer order under $49.99 ships in a stamped envelope; no postage is bought for it.
+            if (order.tcg_order_number && !tcgTrackingRequired(order)) {
+                return NextResponse.json({ error: "TCGplayer orders under $49.99 go in a stamped envelope. No label." }, { status: 400 });
             }
 
             if (order.fulfillment_mode !== "shipping") {
