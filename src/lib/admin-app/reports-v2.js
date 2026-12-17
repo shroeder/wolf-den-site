@@ -393,6 +393,73 @@ export async function fetchSaleLines({ lookbackDays = 180, mysteryPackCostByVari
     });
     if (expanded) logger.info("reports_v2.shop_orders_expanded", { orders: expanded });
 
+    // ── ⚠️ A REFUND IS A RETURN ORDER, AND IT HAS NO line_items ─────────────────────────────────────────────
+    // Every Square refund (the register's, the dashboard's, and the app's refundSquarePayment for TCGplayer and
+    // website orders) gets its own order whose items are in returns[].return_line_items, and line_items is
+    // empty. Read only line_items, this report never subtracted a single refund: $1,122.56 of them from
+    // 2026-09-05 to 2026-12-16 still counted as sales (Luke, 2026-12-17: "we're reflecting a bunch of sales
+    // we're not actually making"). Each return line becomes a NEGATIVE line here, so it comes off sales and
+    // its cost comes back, on the day of the refund, by the same path as everything below.
+    //
+    // An app refund (refundSquarePayment) is UNITEMIZED: one return line with no name, no catalog id, and the
+    // tax inside its amount. For those the original order's lines are mirrored instead, so the right cards come
+    // back at their cost and the tax comes off tax; a partial one is one "Partial refund" line, tax taken out
+    // in the original order's proportion.
+    const neg = (m) => (m ? { amount: -Number(m.amount || 0), currency: m.currency } : undefined);
+    const byId = new Map(orders.map((o) => [String(o.id || ""), o]));
+    const refundLines = [];
+    for (const order of orders) {
+        for (const ret of order.returns || []) {
+            const source = byId.get(String(ret.source_order_id || ""));
+            for (const rl of ret.return_line_items || []) {
+                const q = Number(rl.quantity);
+                if (!Number.isFinite(q) || q === 0) continue;
+                if (rl.catalog_object_id || rl.name) {
+                    refundLines.push([order, {
+                        name: rl.name,
+                        variation_name: rl.variation_name,
+                        catalog_object_id: rl.catalog_object_id,
+                        item_type: rl.item_type,
+                        quantity: String(-q),
+                        base_price_money: rl.base_price_money,
+                        gross_sales_money: neg(rl.gross_return_money),
+                        total_discount_money: neg(rl.total_discount_money),
+                        total_tax_money: neg(rl.total_tax_money),
+                    }]);
+                    continue;
+                }
+                const amount = Number(rl.gross_return_money?.amount || rl.total_money?.amount || 0);
+                const srcTotal = Number(source?.total_money?.amount || 0);
+                const srcLines = (source?.line_items || []).filter((li) => Number(li.quantity) > 0);
+                if (srcLines.length && srcTotal > 0 && Math.abs(amount - srcTotal) <= 1) {
+                    // The whole order back: every line, negated. The FIFO amount stays positive on purpose:
+                    // the cost code divides it by |quantity| and multiplies by the (negative) quantity.
+                    for (const li of srcLines) {
+                        refundLines.push([order, {
+                            ...li,
+                            quantity: String(-Number(li.quantity)),
+                            gross_sales_money: neg(li.gross_sales_money)
+                                ?? { amount: -Number(li.base_price_money?.amount || 0) * Number(li.quantity) },
+                            total_discount_money: neg(li.total_discount_money),
+                            total_tax_money: neg(li.total_tax_money),
+                        }]);
+                    }
+                } else {
+                    const taxShare = srcTotal > 0 ? Number(source?.total_tax_money?.amount || 0) / srcTotal : 0;
+                    const tax = Math.round(amount * taxShare);
+                    refundLines.push([order, {
+                        name: "Partial refund",
+                        quantity: "-1",
+                        item_type: "CUSTOM_AMOUNT",
+                        gross_sales_money: { amount: -(amount - tax) },
+                        total_tax_money: { amount: -tax },
+                    }]);
+                }
+            }
+        }
+    }
+    for (const [order, line] of refundLines) (order.line_items ||= []).push(line);
+
     const variationIds = new Set();
     for (const order of orders) {
         for (const li of order.line_items || []) {
