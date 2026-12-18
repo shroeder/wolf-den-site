@@ -88,22 +88,23 @@ export async function resolveQueued(id, { action, price, by }) {
  * A card scanned in the Queue tab: it's in hand. Marks its queued row confirmed, or adds it confirmed when it
  * wasn't queued (a card from the store that never went up). Returns the row so the app can show it.
  */
-export async function scanned({ productId, name, variationId, storePrice, qty, game }) {
+export async function scanned({ productId, name, variationId, storePrice, qty, game, tcgCondition }) {
     if (!productId) return { ok: false, error: "No TCGplayer product for that card" };
     const hit = await db.queryOne(
-        `UPDATE tcg_list_queue SET status = 'confirmed', resolved_at = NULL, last_error = NULL
+        `UPDATE tcg_list_queue SET status = 'confirmed', resolved_at = NULL, last_error = NULL,
+                tcg_condition = COALESCE($2, tcg_condition)
           WHERE id = (SELECT id FROM tcg_list_queue WHERE product_id = $1 AND status IN ('pending', 'confirmed')
                        ORDER BY status = 'pending' DESC, id LIMIT 1)
           RETURNING id, name, qty`,
-        [productId]
+        [productId, tcgCondition || null]
     );
     if (hit) return { ok: true, id: Number(hit.id), name: hit.name, qty: hit.qty, wasQueued: true };
     if (!variationId) return { ok: false, error: "That card isn't in Square" };
     const row = await db.queryOne(
-        `INSERT INTO tcg_list_queue (product_id, name, condition, foil, game, variation_ids, qty, store_price, source, status)
-         VALUES ($1, $2, 'Near Mint', $3, $4, $5, $6, $7, 'scanned', 'confirmed') RETURNING id, name, qty`,
+        `INSERT INTO tcg_list_queue (product_id, name, condition, foil, game, variation_ids, qty, store_price, source, status, tcg_condition)
+         VALUES ($1, $2, 'Near Mint', $3, $4, $5, $6, $7, 'scanned', 'confirmed', $8) RETURNING id, name, qty`,
         [productId, name || `TCGplayer product ${productId}`, /foil/i.test(name || "") && !/non-?foil/i.test(name || ""),
-            game || null, [variationId], Math.max(1, Math.trunc(Number(qty) || 1)), storePrice ?? null]
+            game || null, [variationId], Math.max(1, Math.trunc(Number(qty) || 1)), storePrice ?? null, tcgCondition || null]
     );
     return { ok: true, id: Number(row.id), name: row.name, qty: row.qty, wasQueued: false };
 }
