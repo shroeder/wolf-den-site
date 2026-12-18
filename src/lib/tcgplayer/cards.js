@@ -36,6 +36,28 @@ export async function tcgCards() {
     };
 }
 
+// ── SELLER LEVEL ─────────────────────────────────────────────────────────────────────────────────────────────
+// TCGplayer caps a seller's total listed value by level; past it, saves are refused and existing rows lock
+// (memory: Level 1 locked at ~$1,000 on 2026-12-14). Not read from TCGplayer — set here when the level changes.
+// The app's listers stop a little short of this (TcgList / TcgReprice VALUE_CAP).
+export const SELLER_LEVEL = 2;
+export const SELLER_LIMIT = 5000;
+
+/** The TCG screen's header: level, what's listed, and the room left under the level's limit. */
+export async function tcgSummary() {
+    const r = await db.queryOne(
+        `SELECT COALESCE(SUM(price * quantity), 0)::float AS value, COALESCE(SUM(quantity), 0)::int AS copies,
+                (SELECT COUNT(*) FROM (SELECT DISTINCT product_id, condition FROM tcg_listing WHERE active) d)::int AS listings
+           FROM tcg_listing WHERE active`
+    );
+    const value = Math.round((r?.value || 0) * 100) / 100;
+    return {
+        level: SELLER_LEVEL, limit: SELLER_LIMIT, listedValue: value,
+        copies: r?.copies || 0, listings: r?.listings || 0,
+        room: Math.round((SELLER_LIMIT - value) * 100) / 100,
+    };
+}
+
 async function activeRows(productId, condition, variationId) {
     return db.query(
         `SELECT variation_id, quantity FROM tcg_listing WHERE active AND product_id = $1 AND condition = $2

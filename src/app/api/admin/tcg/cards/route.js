@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
-import { delistListing, moveListing, setListedPrice, tcgCards } from "@/lib/tcgplayer/cards.js";
+import { delistListing, moveListing, setListedPrice, tcgCards, tcgSummary } from "@/lib/tcgplayer/cards.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The TCG screen (src/lib/tcgplayer/cards.js).
 //   GET                                          → { attention, listed }
+//   GET ?summary=1                               → { level, limit, listedValue, copies, listings, room }
 //   POST { action: "price", productId, condition, price }
 //   POST { action: "move", productId, from, to, price? }
 //   POST { action: "delist", productId, condition }
@@ -17,6 +18,7 @@ export async function GET(request) {
         const authError = await requireAdminAccess(request, "marketplace.manage", logger);
         if (authError) return authError;
         try {
+            if (new URL(request.url).searchParams.get("summary")) return NextResponse.json(await tcgSummary());
             return NextResponse.json(await tcgCards());
         } catch (error) {
             return internalError(error, { event: "admin.tcg.cards.failure" });
