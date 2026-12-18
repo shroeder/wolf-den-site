@@ -60,7 +60,7 @@ export async function candidates({ game, min = 10, max = 50 }) {
     return { candidates: out, listedValue: Number(listed?.v || 0) };
 }
 
-async function setCounts(counts, key) {
+export async function setCounts(counts, key) {
     if (!counts.length) return;
     const now = new Date().toISOString();
     await squareFetch("/v2/inventory/changes/batch-create", {
@@ -91,11 +91,11 @@ export async function recordListed(items) {
         await setCounts(before.map((b) => ({ ...b, quantity: 0 })), `tcg-list-${it.productId}-${Date.now()}`);
         for (const b of before) {
             await db.query(
-                `INSERT INTO tcg_listing (variation_id, product_id, condition, quantity, active)
-                 VALUES ($1, $2, $3, $4, TRUE)
+                `INSERT INTO tcg_listing (variation_id, product_id, condition, quantity, active, price)
+                 VALUES ($1, $2, $3, $4, TRUE, $5)
                  ON CONFLICT (variation_id) DO UPDATE SET product_id = $2, condition = $3, quantity = $4, active = TRUE,
-                        ended_at = NULL, ended_reason = NULL, listed_at = NOW()`,
-                [b.variationId, it.productId, it.condition, Math.max(1, b.quantity)]
+                        ended_at = NULL, ended_reason = NULL, listed_at = NOW(), price = $5`,
+                [b.variationId, it.productId, it.condition, Math.max(1, b.quantity), Number(it.price) || null]
             );
         }
         const id = await enqueueTcgTask(
