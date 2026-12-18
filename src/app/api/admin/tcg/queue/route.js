@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
-import { addToQueue, pendingQueue, resolveQueued, scanned } from "@/lib/tcgplayer/queue.js";
+import { addToQueue, pendingQueue, recentListed, resolveQueued, scanned } from "@/lib/tcgplayer/queue.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,13 +11,14 @@ export const dynamic = "force-dynamic";
 //   GET                                  → { items }  the cards waiting to be checked
 //   POST { add: [items] }                → add cards ("Find cards")
 //   POST { scan: {productId, name, variationId, storePrice, qty, game} } → in hand (confirmed)
-//   POST { id, action, price?, by? }     → listed | store | missing
+//   POST { id, action, price?, by? }     → listed | store | missing | failed (price = the reason)
 export async function GET(request) {
     return withRequestLogging(request, "GET /api/admin/tcg/queue", async ({ logger, internalError }) => {
         const authError = await requireAdminAccess(request, "marketplace.manage", logger);
         if (authError) return authError;
         try {
-            return NextResponse.json({ items: await pendingQueue() });
+            const [items, listed] = await Promise.all([pendingQueue(), recentListed()]);
+            return NextResponse.json({ items, listed });
         } catch (error) {
             return internalError(error, { event: "admin.tcg.queue.failure" });
         }

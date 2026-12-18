@@ -18,8 +18,18 @@ export async function pendingQueue() {
     return db.query(
         `SELECT id, product_id::float AS "productId", name, condition, tcg_condition AS "tcgCondition", foil, game,
                 variation_ids AS "variationIds", qty, store_price::float AS "storePrice", source,
-                status, to_char(added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel"
+                status, last_error AS "lastError", to_char(added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel"
            FROM tcg_list_queue WHERE status = 'confirmed' ORDER BY added_at DESC, name`
+    );
+}
+
+/** What went up in the last 24 hours, newest first — so a stack of scanned cards can be checked off. */
+export async function recentListed() {
+    return db.query(
+        `SELECT id, name, listed_price::float AS price,
+                to_char(resolved_at AT TIME ZONE 'America/Chicago', 'FMHH12:MI am') AS "at"
+           FROM tcg_list_queue WHERE status = 'listed' AND resolved_at > NOW() - interval '24 hours'
+          ORDER BY resolved_at DESC LIMIT 200`
     );
 }
 
@@ -45,6 +55,10 @@ export async function resolveQueued(id, { action, price, by }) {
     const row = await db.queryOne(`SELECT * FROM tcg_list_queue WHERE id = $1`, [id]);
     if (!row) return { ok: false, error: "Not in the queue" };
     if (row.status !== "pending" && row.status !== "confirmed") return { ok: true, already: row.status };
+    if (action === "failed") {
+        await db.query(`UPDATE tcg_list_queue SET last_error = $2 WHERE id = $1`, [id, String(price ?? "").slice(0, 300) || "Didn't list"]);
+        return { ok: true };
+    }
     if (!["listed", "store", "missing"].includes(action)) return { ok: false, error: "Unknown answer" };
     if (action === "store") {
         // Back on the shelf: all the copies on the first variation, the rest at 0 (they were zeroed together).
@@ -77,7 +91,7 @@ export async function resolveQueued(id, { action, price, by }) {
 export async function scanned({ productId, name, variationId, storePrice, qty, game }) {
     if (!productId) return { ok: false, error: "No TCGplayer product for that card" };
     const hit = await db.queryOne(
-        `UPDATE tcg_list_queue SET status = 'confirmed', resolved_at = NULL
+        `UPDATE tcg_list_queue SET status = 'confirmed', resolved_at = NULL, last_error = NULL
           WHERE id = (SELECT id FROM tcg_list_queue WHERE product_id = $1 AND status IN ('pending', 'confirmed')
                        ORDER BY status = 'pending' DESC, id LIMIT 1)
           RETURNING id, name, qty`,
