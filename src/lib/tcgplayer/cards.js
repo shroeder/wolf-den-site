@@ -63,6 +63,15 @@ export async function moveListing({ productId, from, to, price, toProductId }) {
           WHERE active AND product_id = $1 AND condition = $2`,
         [String(productId), from, to, Number(price) || null, pid]
     );
+    // A listing's pending jobs follow it. The 30-minute "did it go live?" check looks for the OLD row, which the move
+    // just emptied: left alone it decides the card never went up, restocks Square and closes the listing while the
+    // new row is live on TCGplayer — sellable in both places. A pending "sold in the store, take it down" too.
+    await db.query(
+        `UPDATE tcg_task SET payload = payload || jsonb_build_object('productId', $3::bigint, 'condition', $4::text)
+          WHERE status = 'pending' AND kind IN ('verify_listing', 'delist')
+            AND payload->>'productId' = $1 AND payload->>'condition' = $2`,
+        [String(productId), from, Number(pid), to]
+    );
     return { ok: true };
 }
 
