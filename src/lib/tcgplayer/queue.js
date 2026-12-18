@@ -19,7 +19,7 @@ export async function pendingQueue() {
         `SELECT id, product_id::float AS "productId", name, condition, tcg_condition AS "tcgCondition", foil, game,
                 variation_ids AS "variationIds", qty, store_price::float AS "storePrice", source,
                 status, to_char(added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel"
-           FROM tcg_list_queue WHERE status IN ('pending', 'confirmed') ORDER BY status = 'confirmed' DESC, name`
+           FROM tcg_list_queue WHERE status = 'confirmed' ORDER BY added_at DESC, name`
     );
 }
 
