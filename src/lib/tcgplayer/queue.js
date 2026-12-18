@@ -1,0 +1,69 @@
+import "server-only";
+
+import { squareFetch } from "@/lib/consignment/square";
+import { db } from "@/lib/db";
+
+// ── THE "CHECK IT, THEN LIST IT" QUEUE ───────────────────────────────────────────────────────────────────────
+// Nothing goes up on TCGplayer until someone has the card in hand (migrations/532-tcg-list-queue.sql). The app's
+// "Find cards" adds to this queue instead of listing; the TCG Integration screen's Queue tab (both apps) shows it,
+// and each card gets one of three answers:
+//   listed  — the phone listed it (TcgList.listQueued) and already called /api/admin/tcg/listed
+//   store   — keep it in the store: its Square count goes back to qty
+//   missing — couldn't find it: Square stays at 0
+const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ";
+
+export async function pendingQueue() {
+    return db.query(
+        `SELECT id, product_id::float AS "productId", name, condition, tcg_condition AS "tcgCondition", foil, game,
+                variation_ids AS "variationIds", qty, store_price::float AS "storePrice", source,
+                to_char(added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel"
+           FROM tcg_list_queue WHERE status = 'pending' ORDER BY name`
+    );
+}
+
+/** Add cards to the queue. A card already waiting is left as it is. */
+export async function addToQueue(items, source = "added") {
+    let added = 0;
+    for (const it of items || []) {
+        const ids = (it.variationIds || []).filter(Boolean);
+        if (!it.productId || !ids.length || !it.name) continue;
+        const r = await db.queryOne(
+            `INSERT INTO tcg_list_queue (product_id, name, condition, tcg_condition, foil, game, variation_ids, qty, store_price, source)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (product_id, condition, foil) WHERE status = 'pending' DO NOTHING RETURNING id`,
+            [it.productId, it.name, it.condition || "Near Mint", it.tcgCondition || null, it.foil === true, it.game || null,
+                ids, Math.max(1, Number(it.qty) || 1), it.storePrice ?? null, source]
+        );
+        if (r) added++;
+    }
+    return { ok: true, added };
+}
+
+export async function resolveQueued(id, { action, price, by }) {
+    const row = await db.queryOne(`SELECT * FROM tcg_list_queue WHERE id = $1`, [id]);
+    if (!row) return { ok: false, error: "Not in the queue" };
+    if (row.status !== "pending") return { ok: true, already: row.status };
+    if (!["listed", "store", "missing"].includes(action)) return { ok: false, error: "Unknown answer" };
+    if (action === "store") {
+        // Back on the shelf: all the copies on the first variation, the rest at 0 (they were zeroed together).
+        const now = new Date().toISOString();
+        await squareFetch("/v2/inventory/changes/batch-create", {
+            method: "POST",
+            body: JSON.stringify({
+                idempotency_key: `tcg-queue-store-${id}`,
+                changes: row.variation_ids.map((v, i) => ({
+                    type: "PHYSICAL_COUNT",
+                    physical_count: {
+                        catalog_object_id: v, state: "IN_STOCK", location_id: LOCATION_ID,
+                        quantity: String(i === 0 ? row.qty : 0), occurred_at: now,
+                    },
+                })),
+            }),
+        });
+    }
+    await db.query(
+        `UPDATE tcg_list_queue SET status = $2, resolved_at = NOW(), resolved_by = $3, listed_price = $4 WHERE id = $1`,
+        [id, action, by || null, action === "listed" ? Number(price) || null : null]
+    );
+    return { ok: true };
+}
