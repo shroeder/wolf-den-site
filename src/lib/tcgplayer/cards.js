@@ -25,8 +25,19 @@ export async function tcgCards() {
           WHERE l.active
           ORDER BY l.listed_at DESC, f.name, l.variation_id`
     );
+    // Listings TCGplayer never showed: the verify job put them back in Square. Shown until answered (seen_at).
+    const dropped = await db.query(
+        `SELECT l.variation_id AS "variationId", l.product_id AS "productId", l.condition, l.quantity::int AS qty,
+                l.price::float AS price, f.name, f.price::float AS "storePrice",
+                to_char(l.ended_at AT TIME ZONE 'America/Chicago', 'Mon DD, FMHH12:MI am') AS "endedLabel"
+           FROM tcg_listing l LEFT JOIN inventory_feed f ON f.variation_id = l.variation_id
+          WHERE NOT l.active AND l.ended_reason = 'never_listed' AND l.seen_at IS NULL AND l.price IS NOT NULL
+            AND l.ended_at > NOW() - INTERVAL '14 days'
+          ORDER BY l.ended_at DESC`
+    );
     return {
         attention,
+        dropped: dropped.map((r) => ({ ...r, productId: Number(r.productId), image: image(r.productId), name: r.name || `TCGplayer product ${r.productId}` })),
         listed: listed.map((r) => ({
             ...r,
             productId: Number(r.productId),
@@ -115,4 +126,11 @@ export async function delistListing({ productId, condition, variationId }) {
         [String(productId), condition, rows.map((r) => r.variation_id)]
     );
     return { ok: true, restored: rows.length };
+}
+
+/** A "didn't go up" card was answered (listed again, or kept in the store): off the reminder list. */
+export async function markSeen({ variationId }) {
+    if (!variationId) return { ok: false, error: "No variation" };
+    await db.query(`UPDATE tcg_listing SET seen_at = NOW() WHERE variation_id = $1 AND NOT active`, [String(variationId)]);
+    return { ok: true };
 }

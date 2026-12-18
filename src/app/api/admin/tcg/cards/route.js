@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
-import { delistListing, moveListing, setListedPrice, tcgCards, tcgSummary } from "@/lib/tcgplayer/cards.js";
+import { delistListing, markSeen, moveListing, setListedPrice, tcgCards, tcgSummary } from "@/lib/tcgplayer/cards.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 //   GET ?summary=1                               → { level, limit, listedValue, copies, listings, room }
 //   POST { action: "price", productId, condition, price }
 //   POST { action: "move", productId, from, to, price? }
-//   POST { action: "delist", productId, condition }
+//   POST { action: "delist", productId, condition, variationId? }
+//   POST { action: "seen", variationId }         → a "didn't go up" card answered
 export async function GET(request) {
     return withRequestLogging(request, "GET /api/admin/tcg/cards", async ({ logger, internalError }) => {
         const authError = await requireAdminAccess(request, "marketplace.manage", logger);
@@ -32,7 +33,7 @@ export async function POST(request) {
         if (authError) return authError;
         try {
             const body = await request.json().catch(() => ({}));
-            const fn = { price: setListedPrice, move: moveListing, delist: delistListing }[body.action];
+            const fn = { price: setListedPrice, move: moveListing, delist: delistListing, seen: markSeen }[body.action];
             if (!fn) return NextResponse.json({ ok: false, error: "Unknown action" }, { status: 400 });
             const r = await fn(body);
             return NextResponse.json(r, { status: r.ok ? 200 : 400 });
