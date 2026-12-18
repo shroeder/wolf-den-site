@@ -26,6 +26,16 @@ export async function POST(request) {
                 [source, String(b.device || "").slice(0, 100) || null, kept, valueAfter, JSON.stringify(changes),
                     b.error ? String(b.error).slice(0, 300) : null]
             );
+            // The price the phone saved is the price on record, so the TCG Cards list shows what TCGplayer shows.
+            const saved = changes.filter((c) => c && c.ok !== false && Number(c.productId) > 0 && Number.isFinite(Number(c.to)));
+            if (saved.length) {
+                await db.query(
+                    `UPDATE tcg_listing l SET price = c.newp
+                       FROM unnest($1::text[], $2::text[], $3::numeric[]) AS c(pid, cond, newp)
+                      WHERE l.active AND l.product_id = c.pid AND l.condition = c.cond`,
+                    [saved.map((c) => String(c.productId)), saved.map((c) => String(c.condition || "")), saved.map((c) => Number(c.to))]
+                );
+            }
             return NextResponse.json({ ok: true });
         } catch (error) {
             return internalError(error, { event: "admin.tcg.reprice_runs.post.failure" });
