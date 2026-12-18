@@ -87,7 +87,9 @@ export async function recordListed(items) {
         const feed = await db.query(
             `SELECT variation_id, quantity FROM inventory_feed WHERE variation_id = ANY($1)`, [variationIds]
         );
-        const before = feed.map((f) => ({ variationId: f.variation_id, quantity: Number(f.quantity) || 0 }));
+        // A card added to Square seconds ago isn't in the feed yet: it counts as the copies the app listed.
+        const known = new Map(feed.map((f) => [f.variation_id, Number(f.quantity) || 0]));
+        const before = variationIds.map((v) => ({ variationId: v, quantity: known.has(v) ? known.get(v) : Math.max(1, Number(it.qty) || 1) }));
         await setCounts(before.map((b) => ({ ...b, quantity: 0 })), `tcg-list-${it.productId}-${Date.now()}`);
         for (const b of before) {
             await db.query(
