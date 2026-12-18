@@ -51,12 +51,17 @@ export async function setListedPrice({ productId, condition, price }) {
     return { ok: true };
 }
 
-/** The app moved a listing to another TCGplayer row (condition or printing). Same copies, new row. */
-export async function moveListing({ productId, from, to, price }) {
+/**
+ * The app moved a listing to another TCGplayer row: another condition/finish of the same product, or (toProductId)
+ * another printing altogether. Same copies, new row.
+ */
+export async function moveListing({ productId, from, to, price, toProductId }) {
     if (!to) return { ok: false, error: "No condition" };
+    const pid = Number(toProductId) > 0 ? String(toProductId) : String(productId);
     await db.query(
-        `UPDATE tcg_listing SET condition = $3, price = COALESCE($4, price) WHERE active AND product_id = $1 AND condition = $2`,
-        [String(productId), from, to, Number(price) || null]
+        `UPDATE tcg_listing SET condition = $3, price = COALESCE($4, price), product_id = $5
+          WHERE active AND product_id = $1 AND condition = $2`,
+        [String(productId), from, to, Number(price) || null, pid]
     );
     return { ok: true };
 }

@@ -16,10 +16,15 @@ const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ
 
 export async function pendingQueue() {
     return db.query(
-        `SELECT id, product_id::float AS "productId", name, condition, tcg_condition AS "tcgCondition", foil, game,
-                variation_ids AS "variationIds", qty, store_price::float AS "storePrice", source,
-                status, last_error AS "lastError", to_char(added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel"
-           FROM tcg_list_queue WHERE status = 'confirmed' ORDER BY added_at DESC, name`
+        // printingFinish: the finish picked at intake (migrations/535-card-printing.sql) — a person chose it, so
+        // the lister trusts it over a photo guess. Only when it's the same product the queue row lists.
+        `SELECT q.id, q.product_id::float AS "productId", q.name, q.condition, q.tcg_condition AS "tcgCondition", q.foil, q.game,
+                q.variation_ids AS "variationIds", q.qty, q.store_price::float AS "storePrice", q.source,
+                q.status, q.last_error AS "lastError", to_char(q.added_at AT TIME ZONE 'America/Chicago', 'Mon DD') AS "addedLabel",
+                p.finish AS "printingFinish"
+           FROM tcg_list_queue q
+           LEFT JOIN card_printing p ON p.variation_id = q.variation_ids[1] AND p.product_id = q.product_id
+          WHERE q.status = 'confirmed' ORDER BY q.added_at DESC, q.name`
     );
 }
 
@@ -51,7 +56,7 @@ export async function addToQueue(items, source = "added") {
     return { ok: true, added };
 }
 
-export async function resolveQueued(id, { action, price, by }) {
+export async function resolveQueued(id, { action, price, by, productId }) {
     const row = await db.queryOne(`SELECT * FROM tcg_list_queue WHERE id = $1`, [id]);
     if (!row) return { ok: false, error: "Not in the queue" };
     if (row.status !== "pending" && row.status !== "confirmed") return { ok: true, already: row.status };
@@ -60,6 +65,10 @@ export async function resolveQueued(id, { action, price, by }) {
         return { ok: true };
     }
     if (!["listed", "store", "missing"].includes(action)) return { ok: false, error: "Unknown answer" };
+    // Listed as a different printing than the scan matched (picked on the Fix dialog): the row follows it.
+    if (action === "listed" && Number(productId) > 0 && Number(productId) !== Number(row.product_id)) {
+        await db.query(`UPDATE tcg_list_queue SET product_id = $2 WHERE id = $1`, [id, Number(productId)]);
+    }
     if (action === "store") {
         // Back on the shelf: all the copies on the first variation, the rest at 0 (they were zeroed together).
         const now = new Date().toISOString();
