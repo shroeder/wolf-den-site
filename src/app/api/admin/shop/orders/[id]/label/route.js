@@ -125,9 +125,13 @@ export async function POST(request, { params }) {
                 return NextResponse.json({ order, labelUrl: order.shipping_label_url, alreadyBought: true });
             }
 
-            // A TCGplayer order under $49.99 ships in a stamped envelope; no postage is bought for it.
-            if (order.tcg_order_number && !tcgTrackingRequired(order)) {
-                return NextResponse.json({ error: "TCGplayer orders under $49.99 go in a stamped envelope. No label." }, { status: 400 });
+            // Read once, here: the envelope check needs `force`, and the body can only be read once.
+            const body = await request.json().catch(() => ({}));
+
+            // A TCGplayer order under $49.99 with 1–2 cards ships in a stamped envelope; no postage is bought for
+            // it — unless staff say so (`force`: the post office rejected the envelope).
+            if (order.tcg_order_number && !tcgTrackingRequired(order) && body.force !== true) {
+                return NextResponse.json({ error: "This TCGplayer order goes in a stamped envelope. Tap \"Buy a label anyway\" if the post office rejected it." }, { status: 400 });
             }
 
             if (order.fulfillment_mode !== "shipping") {
@@ -143,7 +147,6 @@ export async function POST(request, { params }) {
             // Staff may send the weight off the scale (`weightOz`); without one the estimate is used. The
             // rate bought is the USPS service the buyer paid for; an order from before services existed is
             // Ground. A shipment that already exists is reused, never replaced — it may carry postage.
-            const body = await request.json().catch(() => ({}));
 
             // ── ⚠️ NO LABEL WITHOUT A SCALE READING AND A BOX ─────────────────────────────────────────────
             // Luke, 2026-11-20: "it shouldn't let us ship it unless we've weighed it and confirm the box size,

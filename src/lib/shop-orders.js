@@ -39,6 +39,11 @@ export function serializeShopOrderForAdmin(o) {
         // 2026-12-17: "we don't want to accidentally spend more money than we need to." The label route refuses too.
         canBuyLabel: o.fulfillment_mode === "shipping" && !(o.tcg_order_number && !o.shipping_address_line1)
             && !(o.tcg_order_number && !tcgTrackingRequired(o)),
+        // An envelope order the post office sent back: a label can still be bought, on purpose, with one more
+        // tap ("Buy a label anyway"). Archived or not — the reprint/rebuy has to work after the fact.
+        canForceLabel: o.fulfillment_mode === "shipping" && Boolean(o.tcg_order_number && o.shipping_address_line1)
+            && !tcgTrackingRequired(o),
+        cardCount: orderCardCount(o),
         // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
         // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
         tcgOrderNumber: o.tcg_order_number || null,
@@ -99,9 +104,19 @@ function toNullableText(value) {
     return normalized || null;
 }
 
-/** A TCGplayer order of $49.99 or more: TCGplayer won't accept it as shipped without tracking. */
+/** Cards in an order (quantities summed). */
+export function orderCardCount(o) {
+    return parseItemsJson(o?.items_json).reduce((n, it) => n + Math.max(1, Number(it?.quantity) || 1), 0);
+}
+
+/**
+ * A TCGplayer order that ships on a BOUGHT LABEL in a bubble mailer, never a stamped envelope:
+ *   - $49.99 or more: TCGplayer won't accept it as shipped without tracking
+ *   - more than 2 cards: too heavy for an envelope stamp (Luke, 2026-12-18 — a 3-card envelope was refused
+ *     by the post office)
+ */
 export function tcgTrackingRequired(o) {
-    return Boolean(o?.tcg_order_number) && Number(o?.total_cents || 0) >= 4999;
+    return Boolean(o?.tcg_order_number) && (Number(o?.total_cents || 0) >= 4999 || orderCardCount(o) > 2);
 }
 
 export async function createPendingShopOrder({
