@@ -39,3 +39,28 @@ export async function printingsFor(variationIds) {
         [ids]
     );
 }
+
+/**
+ * Every printing of the card [productId] is, from the site's TCGplayer catalogue (tcg_cards): the same base name
+ * (bracketed treatment stripped) in the same set — borderless, showcase, extended art — plus the same base name AND
+ * number in any other set — Promo Pack (planeswalker stamp), Prerelease, other stamped parallels. The card first.
+ * Luke, 2026-12-18: Overlord of the Balemurk DSK 113 offered no stamped version; it's filed under "Promo Pack:
+ * Duskmourn" (PPDSK 113), which the phone's own family grouping never reached.
+ */
+export async function printingsOf(productId) {
+    const rows = await db.query(
+        `WITH me AS (
+           SELECT c.id, c.set_id, c.game, c.number,
+                  lower(trim(regexp_replace(c.name, '\\s*\\([^)]*\\)', '', 'g'))) AS base
+             FROM tcg_cards c WHERE c.id = $1
+         )
+         SELECT c.id::float AS "productId", c.name, s.name AS "setName", c.number AS "collectorNumber", (c.id = me.id) AS mine
+           FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id, me
+          WHERE c.game = me.game
+            AND lower(trim(regexp_replace(c.name, '\\s*\\([^)]*\\)', '', 'g'))) = me.base
+            AND (c.set_id = me.set_id OR (me.number IS NOT NULL AND c.number = me.number))
+          ORDER BY (c.id = me.id) DESC, (c.set_id = me.set_id) DESC, c.name`,
+        [Number(productId)]
+    );
+    return rows.map(({ mine, ...r }) => r);
+}
