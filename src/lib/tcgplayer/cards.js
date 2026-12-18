@@ -13,17 +13,17 @@ const image = (pid) => `https://product-images.tcgplayer.com/fit-in/437x437/${pi
 
 export async function tcgCards() {
     const attention = (await pendingQueue()).map((r) => ({ ...r, image: image(r.productId) }));
+    // ONE ROW PER COPY (per Square variation), never merged by product + condition: Luke, 2026-12-18, "many times
+    // the 2 copies aren't the same … one is foil, one is not foil. And I don't have the agency to control that".
     const listed = await db.query(
-        `SELECT l.product_id AS "productId", l.condition,
-                SUM(l.quantity)::int AS qty, MAX(l.price)::float AS price,
-                MAX(l.listed_at) AS "listedAt",
-                to_char(MAX(l.listed_at) AT TIME ZONE 'America/Chicago', 'Mon DD, FMHH12:MI am') AS "listedLabel",
-                ARRAY_AGG(l.variation_id ORDER BY l.variation_id) AS "variationIds",
-                MAX(f.name) AS name, MAX(f.price)::float AS "storePrice", MAX(f.image_url) AS "storeImage"
+        `SELECT l.variation_id AS "variationId", l.product_id AS "productId", l.condition,
+                l.quantity::int AS qty, l.price::float AS price, l.listed_at AS "listedAt",
+                to_char(l.listed_at AT TIME ZONE 'America/Chicago', 'Mon DD, FMHH12:MI am') AS "listedLabel",
+                ARRAY[l.variation_id] AS "variationIds",
+                f.name, f.price::float AS "storePrice", f.image_url AS "storeImage"
            FROM tcg_listing l LEFT JOIN inventory_feed f ON f.variation_id = l.variation_id
           WHERE l.active
-          GROUP BY l.product_id, l.condition
-          ORDER BY MAX(l.listed_at) DESC`
+          ORDER BY l.listed_at DESC, f.name, l.variation_id`
     );
     return {
         attention,
@@ -36,10 +36,11 @@ export async function tcgCards() {
     };
 }
 
-async function activeRows(productId, condition) {
+async function activeRows(productId, condition, variationId) {
     return db.query(
-        `SELECT variation_id, quantity FROM tcg_listing WHERE active AND product_id = $1 AND condition = $2`,
-        [String(productId), condition]
+        `SELECT variation_id, quantity FROM tcg_listing WHERE active AND product_id = $1 AND condition = $2
+            AND ($3::text IS NULL OR variation_id = $3)`,
+        [String(productId), condition, variationId || null]
     );
 }
 
@@ -55,14 +56,20 @@ export async function setListedPrice({ productId, condition, price }) {
  * The app moved a listing to another TCGplayer row: another condition/finish of the same product, or (toProductId)
  * another printing altogether. Same copies, new row.
  */
-export async function moveListing({ productId, from, to, price, toProductId }) {
+export async function moveListing({ productId, from, to, price, toProductId, variationId }) {
     if (!to) return { ok: false, error: "No condition" };
     const pid = Number(toProductId) > 0 ? String(toProductId) : String(productId);
+    // variationId: just that copy (the screen lists each copy on its own); without it, every copy on that row.
     await db.query(
         `UPDATE tcg_listing SET condition = $3, price = COALESCE($4, price), product_id = $5
-          WHERE active AND product_id = $1 AND condition = $2`,
-        [String(productId), from, to, Number(price) || null, pid]
+          WHERE active AND product_id = $1 AND condition = $2 AND ($6::text IS NULL OR variation_id = $6)`,
+        [String(productId), from, to, Number(price) || null, pid, variationId || null]
     );
+    // Other copies still on the old row: its pending jobs are still about them, so they stay where they are.
+    const left = await db.queryOne(
+        `SELECT 1 AS x FROM tcg_listing WHERE active AND product_id = $1 AND condition = $2 LIMIT 1`, [String(productId), from]
+    );
+    if (left) return { ok: true };
     // A listing's pending jobs follow it. The 30-minute "did it go live?" check looks for the OLD row, which the move
     // just emptied: left alone it decides the card never went up, restocks Square and closes the listing while the
     // new row is live on TCGplayer — sellable in both places. A pending "sold in the store, take it down" too.
@@ -76,13 +83,14 @@ export async function moveListing({ productId, from, to, price, toProductId }) {
 }
 
 /** The app took a listing off TCGplayer: the copies go back on the shelf in Square, ready to be rescanned. */
-export async function delistListing({ productId, condition }) {
-    const rows = await activeRows(productId, condition);
+export async function delistListing({ productId, condition, variationId }) {
+    const rows = await activeRows(productId, condition, variationId);
     if (!rows.length) return { ok: true, already: true };
     await setCounts(rows.map((r) => ({ variationId: r.variation_id, quantity: Number(r.quantity) || 1 })), `tcg-delist-${productId}-${Date.now()}`);
     await db.query(
-        `UPDATE tcg_listing SET active = FALSE, ended_at = NOW(), ended_reason = 'delisted' WHERE active AND product_id = $1 AND condition = $2`,
-        [String(productId), condition]
+        `UPDATE tcg_listing SET active = FALSE, ended_at = NOW(), ended_reason = 'delisted'
+          WHERE active AND product_id = $1 AND condition = $2 AND variation_id = ANY($3)`,
+        [String(productId), condition, rows.map((r) => r.variation_id)]
     );
     return { ok: true, restored: rows.length };
 }
