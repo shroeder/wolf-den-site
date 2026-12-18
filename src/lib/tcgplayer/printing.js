@@ -64,3 +64,43 @@ export async function printingsOf(productId) {
     );
     return rows.map(({ mine, ...r }) => r);
 }
+
+const strip0 = (s) => s.replace(/(^|\/)([A-Za-z]*)0+(\d)/g, "$1$2$3");
+const words = (s) => new Set(String(s || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+
+/**
+ * The phone's own catalogue couldn't match a scan: try the whole catalogue here by what the scan read — the
+ * collector number, then the card name, then the set name to break ties. Oversize/jumbo sets are never candidates.
+ * Returns the best match (`best`, null when it's a tie) and up to 6 `options` for the person to pick from.
+ */
+export async function identifyScan(query, game) {
+    const q = String(query || "");
+    const num = q.match(/\b([A-Za-z]{0,5}\d{1,4}[a-z]?)\s*\/\s*([A-Za-z]{0,5}\d{1,4})\b/);
+    const lone = num ? null : q.match(/(?:#|\bno\.?\s*)?\b(\d{1,4}[a-z]?)\b/i);
+    if (!num && !lone) return { best: null, options: [] };
+    const full = num ? strip0(`${num[1]}/${num[2]}`).toLowerCase() : null;
+    const first = strip0(num ? num[1] : lone[1]).toLowerCase();
+    const rows = await db.query(
+        `SELECT c.id AS "productId", c.name, c.number AS "collectorNumber", c.image_url AS image, c.market_price::float AS market,
+                s.id AS "groupId", s.category_id::int AS "categoryId", s.name AS "setName", s.abbreviation AS "setCode"
+           FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id
+          WHERE c.game = $1 AND s.name !~* '\\m(jumbo|oversized?)\\M'
+            AND lower(regexp_replace(regexp_replace(coalesce(c.number, ''), '\\s', '', 'g'), '(^|/)([a-z]*)0+([0-9])', '\\1\\2\\3', 'gi'))
+                ${full ? "= $2" : "~ ('^' || $2 || '(/|$)')"}
+          LIMIT 200`,
+        [game, full || first]
+    );
+    const qw = words(q);
+    const lq = q.toLowerCase();
+    const scored = rows
+        .map((r) => {
+            const base = r.name.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+-\s+\S+$/, "").trim().toLowerCase();
+            const nameHit = base && lq.includes(base) ? 10 : [...words(base)].filter((w) => qw.has(w)).length * 3;
+            const setHit = [...words(r.setName)].filter((w) => qw.has(w)).length;
+            return { ...r, productId: Number(r.productId), groupId: Number(r.groupId), score: nameHit + setHit, nameHit };
+        })
+        .filter((r) => r.nameHit > 0)
+        .sort((a, b) => b.score - a.score);
+    const best = scored.length && (scored.length === 1 || scored[0].score > scored[1].score) ? scored[0] : null;
+    return { best, options: scored.slice(0, 6) };
+}

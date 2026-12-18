@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
-import { printingsFor, printingsOf, savePrintings } from "@/lib/tcgplayer/printing.js";
+import { identifyScan, printingsFor, printingsOf, savePrintings } from "@/lib/tcgplayer/printing.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The printing on record for Square variations (src/lib/tcgplayer/printing.js).
 //   GET ?variationIds=a,b                → { items }
+//   GET ?identify=<what the scan read>&game=pokemon → { best, options }  catalogue-wide fallback match
 //   GET ?productId=N                     → { printings }  every printing of that card, it first
 //   POST { items: [{ variationId, productId, finish, descriptors, language, game }], source? }
 export async function GET(request) {
@@ -17,6 +18,7 @@ export async function GET(request) {
         if (authError) return authError;
         try {
             const params = new URL(request.url).searchParams;
+            if (params.get("identify")) return NextResponse.json(await identifyScan(params.get("identify"), params.get("game") || "pokemon"));
             if (params.get("productId")) return NextResponse.json({ printings: await printingsOf(params.get("productId")) });
             const ids = (params.get("variationIds") || "").split(",").filter(Boolean);
             return NextResponse.json({ items: await printingsFor(ids) });
