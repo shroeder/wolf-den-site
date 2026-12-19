@@ -113,7 +113,7 @@ export async function recordListed(items) {
 
 /** The app checked a new listing on TCGplayer 30+ minutes later. Not live = put the cards back on the shelf. */
 export async function saveVerifyResult(taskId, { live }) {
-    const task = await db.queryOne(`SELECT id, payload FROM tcg_task WHERE id = $1 AND kind = 'verify_listing'`, [taskId]);
+    const task = await db.queryOne(`SELECT id, payload, created_at FROM tcg_task WHERE id = $1 AND kind = 'verify_listing'`, [taskId]);
     if (!task) return { ok: false, error: "no such task" };
     if (live) {
         await db.query(`UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"live":true}' WHERE id = $1`, [taskId]);
@@ -129,7 +129,23 @@ export async function saveVerifyResult(taskId, { live }) {
         );
         return { ok: true, retry: true };
     }
-    const before = task.payload?.before || [];
+    // ⚠️ "Not there" is only "never went up" while the listing is still the one this task was made for. A copy that
+    // SOLD on TCGplayer is gone from its manage page too: on 2026-12-19 a Lugia sold at 6:21 pm, this check ran the
+    // next morning, found no copy, and put a sold card back on the shelf. A copy whose condition changed since is
+    // listed under the new one, so looking for the old one finds nothing (an Eevee, live as LP, restocked the same
+    // way). Only restock the copies whose listing is still open, unchanged, and not relisted since.
+    const all = task.payload?.before || [];
+    const open = await db.query(
+        `SELECT variation_id FROM tcg_listing
+          WHERE variation_id = ANY($1) AND active AND product_id = $2 AND condition = $3 AND listed_at <= $4`,
+        [all.map((b) => b.variationId), String(task.payload?.productId), task.payload?.condition, task.created_at || new Date()]
+    );
+    const still = new Set(open.map((o) => o.variation_id));
+    const before = all.filter((b) => still.has(b.variationId));
+    if (!before.length) {
+        await db.query(`UPDATE tcg_task SET status = 'done', done_at = NOW(), result = '{"live":false,"stale":true}' WHERE id = $1`, [taskId]);
+        return { ok: true, stale: true };
+    }
     await setCounts(before, `tcg-unlist-${taskId}`);
     await db.query(
         `UPDATE tcg_listing SET active = FALSE, ended_at = NOW(), ended_reason = 'never_listed' WHERE variation_id = ANY($1)`,
