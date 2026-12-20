@@ -51,8 +51,9 @@ export async function tcgCards() {
 // TCGplayer caps a seller's total listed value by level; past it, saves are refused and existing rows lock
 // (memory: Level 1 locked at ~$1,000 on 2026-12-14). Not read from TCGplayer — set here when the level changes.
 // The app's listers stop a little short of this (TcgList / TcgReprice VALUE_CAP).
-export const SELLER_LEVEL = 2;
-export const SELLER_LIMIT = 5000;
+// Raised to $50,000 on 2026-12-20 (Luke).
+export const SELLER_LEVEL = 3;
+export const SELLER_LIMIT = 50000;
 
 /** The TCG screen's header: level, what's listed, and the room left under the level's limit. */
 export async function tcgSummary() {
