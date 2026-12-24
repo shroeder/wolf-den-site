@@ -52,7 +52,9 @@ export async function printingsFor(variationIds) {
 // "(...)", and a number one letter off counts as the same card. Luke, 2026-12-24: the Jirachi still listed as XY67.
 export async function printingsOf(productId) {
     const paren = (col) => `lower(trim(regexp_replace(${col}, '\\s*\\([^)]*\\)', '', 'g')))`;
-    const bare = (col) => `regexp_replace(${paren(col)}, '\\s+-\\s+[a-z]*[0-9]+[a-z]?$', '')`;
+    // " - XY67a" and " - 80/113" both come off: "Lucario - 80/113 (Cosmos Holo)" is a printing of Lucario 80/113.
+    const bare = (col) => `regexp_replace(${paren(col)}, '\\s+-\\s+[a-z]*[0-9]+[a-z]?(/[a-z]*[0-9]+)?$', '')`;
+    const num0 = (col) => `lower(regexp_replace(coalesce(${col}, ''), '(^|/)([A-Za-z]*)0+([0-9])', '\\1\\2\\3', 'g'))`;
     const rows = await db.query(
         `WITH me AS (
            SELECT c.id, c.set_id, c.game, c.number, ${paren("c.name")} AS base, ${bare("c.name")} AS bare,
@@ -63,6 +65,7 @@ export async function printingsOf(productId) {
            FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id, me
           WHERE c.game = me.game
             AND ((${paren("c.name")} = me.base AND (c.set_id = me.set_id OR (me.number IS NOT NULL AND c.number = me.number)))
+              OR (me.number IS NOT NULL AND ${bare("c.name")} = me.bare AND ${num0("c.number")} = ${num0("me.number")})
               OR (me.number IS NOT NULL AND ${bare("c.name")} = me.bare
                   AND (lower(c.number) = me.stem OR (c.number ~ '[0-9][A-Za-z]$' AND lower(left(c.number, -1)) = me.stem))))
           ORDER BY (c.id = me.id) DESC, (c.set_id = me.set_id) DESC, c.name`,
