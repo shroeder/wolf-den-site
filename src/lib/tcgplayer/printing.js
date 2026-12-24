@@ -80,7 +80,7 @@ const words = (s) => new Set(String(s || "").toLowerCase().split(/[^a-z0-9]+/).f
  * Returns the best match (`best`, null when it's a tie) and up to 6 `options` for the person to pick from.
  */
 export async function identifyScan(query, game) {
-    const q = String(query || "");
+    const q = String(query || "").replace(/[\u2018\u2019`]/g, "'");
     const num = q.match(/\b([A-Za-z]{0,5}\d{1,4}[a-z]?)\s*\/\s*([A-Za-z]{0,5}\d{1,4})\b/);
     const lone = num ? null : q.match(/(?:#|\bno\.?\s*)?\b(\d{1,4}[a-z]?)\b/i);
     if (!num && !lone) return { best: null, options: [] };
@@ -98,7 +98,7 @@ export async function identifyScan(query, game) {
     );
     const qw = words(q);
     const lq = q.toLowerCase();
-    const scored = rows
+    const score = (list) => list
         .map((r) => {
             const base = r.name.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+-\s+\S+$/, "").trim().toLowerCase();
             const nameHit = base && lq.includes(base) ? 10 : [...words(base)].filter((w) => qw.has(w)).length * 3;
@@ -107,6 +107,26 @@ export async function identifyScan(query, game) {
         })
         .filter((r) => r.nameHit > 0)
         .sort((a, b) => b.score - a.score);
+    let scored = score(rows);
+    // The number misread ("7/82" for 76/82, Luke 2026-12-24) leaves no card of that name: find it by NAME, within
+    // sets of the same size when the read had one ("/82"), and only a card whose whole name is in the read.
+    if (!scored.some((r) => r.nameHit >= 10)) {
+        const long = [...qw].filter((w) => w.length > 3 && !/^\d/.test(w)).sort((x, y) => y.length - x.length)[0];
+        if (long) {
+            const den = num ? strip0(num[2]).toLowerCase() : null;
+            const byName = await db.query(
+                `SELECT c.id AS "productId", c.name, c.number AS "collectorNumber", c.image_url AS image, c.market_price::float AS market,
+                        s.id AS "groupId", s.category_id::int AS "categoryId", s.name AS "setName", s.abbreviation AS "setCode"
+                   FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id
+                  WHERE c.game = $1 AND s.name !~* '\\m(jumbo|oversized?)\\M' AND c.name ILIKE $2
+                    ${den ? "AND lower(regexp_replace(coalesce(c.number, ''), '^.*/[a-z]*0*', '')) = $3" : ""}
+                  LIMIT 200`,
+                den ? [game, `%${long}%`, den.replace(/^[a-z]*/, "")] : [game, `%${long}%`]
+            );
+            const named = score(byName).filter((r) => r.nameHit >= 10);
+            if (named.length) scored = named;
+        }
+    }
     const best = scored.length && (scored.length === 1 || scored[0].score > scored[1].score) ? scored[0] : null;
     return { best, options: scored.slice(0, 6) };
 }
