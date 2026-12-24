@@ -113,18 +113,31 @@ export async function identifyScan(query, game) {
     if (!scored.some((r) => r.nameHit >= 10)) {
         const long = [...qw].filter((w) => w.length > 3 && !/^\d/.test(w)).sort((x, y) => y.length - x.length)[0];
         if (long) {
-            const den = num ? strip0(num[2]).toLowerCase() : null;
-            const byName = await db.query(
-                `SELECT c.id AS "productId", c.name, c.number AS "collectorNumber", c.image_url AS image, c.market_price::float AS market,
-                        s.id AS "groupId", s.category_id::int AS "categoryId", s.name AS "setName", s.abbreviation AS "setCode"
-                   FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id
-                  WHERE c.game = $1 AND s.name !~* '\\m(jumbo|oversized?)\\M' AND c.name ILIKE $2
-                    ${den ? "AND lower(regexp_replace(coalesce(c.number, ''), '^.*/[a-z]*0*', '')) = $3" : ""}
-                  LIMIT 200`,
-                den ? [game, `%${long}%`, den.replace(/^[a-z]*/, "")] : [game, `%${long}%`]
-            );
-            const named = score(byName).filter((r) => r.nameHit >= 10);
-            if (named.length) scored = named;
+            // Tries, most to least sure: same set size ("/82"), then same card number ("21/" when the set size was
+            // misread: Wooper 21/116 read as "21/149", Luke 2026-12-24), then the name alone (offered, not taken).
+            const den = num ? strip0(num[2]).toLowerCase().replace(/^[a-z]*/, "") : null;
+            const numr = strip0(num ? num[1] : lone ? lone[1] : "").toLowerCase();
+            const tries = [
+                den && ["lower(regexp_replace(coalesce(c.number, ''), '^.*/[a-z]*0*', '')) = $3", den],
+                numr && ["lower(regexp_replace(regexp_replace(coalesce(c.number, ''), '/.*$', ''), '^([a-z]*)0+([0-9])', '\\1\\2')) = $3", numr],
+                ["TRUE", null],
+            ].filter(Boolean);
+            for (const [cond, arg] of tries) {
+                const byName = await db.query(
+                    `SELECT c.id AS "productId", c.name, c.number AS "collectorNumber", c.image_url AS image, c.market_price::float AS market,
+                            s.id AS "groupId", s.category_id::int AS "categoryId", s.name AS "setName", s.abbreviation AS "setCode"
+                       FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id
+                      WHERE c.game = $1 AND s.name !~* '\\m(jumbo|oversized?)\\M' AND c.name ILIKE $2 AND ${arg == null ? "TRUE" : cond}
+                      LIMIT 200`,
+                    arg == null ? [game, `%${long}%`] : [game, `%${long}%`, arg]
+                );
+                const named = score(byName).filter((r) => r.nameHit >= 10);
+                if (named.length) {
+                    scored = named;
+                    if (arg == null) return { best: null, options: scored.slice(0, 6) };
+                    break;
+                }
+            }
         }
     }
     const best = scored.length && (scored.length === 1 || scored[0].score > scored[1].score) ? scored[0] : null;
