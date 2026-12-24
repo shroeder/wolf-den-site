@@ -27,6 +27,13 @@ export async function queueTcgSaleForShipping(orderNumber) {
         ? await db.query(`SELECT variation_id, image_url, category_names FROM inventory_feed WHERE variation_id = ANY($1)`, [ids])
         : [];
     const byId = new Map(feed.map((r) => [r.variation_id, r]));
+    // A line not matched to a Square item has no Square picture: TCGplayer's own, by the product's exact name
+    // (Luke, 2026-12-24: "Doesnt show picture, need picture", Pikachu - 94/123 (Diamond & Pearl)).
+    const unpictured = lines.filter((l) => !byId.get(l.variationId)?.image_url).map((l) => l.name).filter(Boolean);
+    const cat = unpictured.length
+        ? await db.query(`SELECT DISTINCT ON (name) name, image_url FROM tcg_cards WHERE name = ANY($1) AND image_url IS NOT NULL ORDER BY name, id`, [unpictured])
+        : [];
+    const byName = new Map(cat.map((r) => [r.name, r.image_url]));
 
     const items = lines.map((l) => {
         const qty = Number(l.qty) || 1;
@@ -37,7 +44,7 @@ export async function queueTcgSaleForShipping(orderNumber) {
             priceCents: l.cents != null ? Math.round(l.cents / qty) : null,
             lineTotalCents: l.cents ?? null,
             catalogObjectId: l.variationId || null,
-            imageUrl: f?.image_url || null,
+            imageUrl: f?.image_url || byName.get(l.name) || null,
             categoryName: Array.isArray(f?.category_names) ? f.category_names[0] || null : null,
         };
     });
