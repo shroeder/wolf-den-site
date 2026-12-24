@@ -59,7 +59,10 @@ export async function addToQueue(items, source = "added") {
 export async function resolveQueued(id, { action, price, by, productId }) {
     const row = await db.queryOne(`SELECT * FROM tcg_list_queue WHERE id = $1`, [id]);
     if (!row) return { ok: false, error: "Not in the queue" };
-    if (row.status !== "pending" && row.status !== "confirmed") return { ok: true, already: row.status };
+    // An under-$5 card kept in store can still go up once the right foil / reverse / 1st Edition row is picked
+    // (Luke, 2026-12-24): "store" -> "listed" is allowed; nothing else reopens a settled row.
+    const reopen = row.status === "store" && action === "listed";
+    if (row.status !== "pending" && row.status !== "confirmed" && !reopen) return { ok: true, already: row.status };
     if (action === "failed") {
         await db.query(`UPDATE tcg_list_queue SET last_error = $2 WHERE id = $1`, [id, String(price ?? "").slice(0, 300) || "Didn't list"]);
         return { ok: true };
