@@ -47,18 +47,24 @@ export async function printingsFor(variationIds) {
  * Luke, 2026-12-18: Overlord of the Balemurk DSK 113 offered no stamped version; it's filed under "Promo Pack:
  * Duskmourn" (PPDSK 113), which the phone's own family grouping never reached.
  */
+// A lettered number is a separate printing: "Jirachi - XY67a" (Alternate Art Promos, ~$313) of "Jirachi - XY67"
+// (XY Promos, ~$37). The name carries the number, so the base name drops a trailing " - <number>" as well as any
+// "(...)", and a number one letter off counts as the same card. Luke, 2026-12-24: the Jirachi still listed as XY67.
 export async function printingsOf(productId) {
+    const paren = (col) => `lower(trim(regexp_replace(${col}, '\\s*\\([^)]*\\)', '', 'g')))`;
+    const bare = (col) => `regexp_replace(${paren(col)}, '\\s+-\\s+[a-z]*[0-9]+[a-z]?$', '')`;
     const rows = await db.query(
         `WITH me AS (
-           SELECT c.id, c.set_id, c.game, c.number,
-                  lower(trim(regexp_replace(c.name, '\\s*\\([^)]*\\)', '', 'g'))) AS base
+           SELECT c.id, c.set_id, c.game, c.number, ${paren("c.name")} AS base, ${bare("c.name")} AS bare,
+                  lower(regexp_replace(c.number, '([0-9])[A-Za-z]$', '\\1')) AS stem
              FROM tcg_cards c WHERE c.id = $1
          )
          SELECT c.id::float AS "productId", c.name, s.name AS "setName", c.number AS "collectorNumber", (c.id = me.id) AS mine
            FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id, me
           WHERE c.game = me.game
-            AND lower(trim(regexp_replace(c.name, '\\s*\\([^)]*\\)', '', 'g'))) = me.base
-            AND (c.set_id = me.set_id OR (me.number IS NOT NULL AND c.number = me.number))
+            AND ((${paren("c.name")} = me.base AND (c.set_id = me.set_id OR (me.number IS NOT NULL AND c.number = me.number)))
+              OR (me.number IS NOT NULL AND ${bare("c.name")} = me.bare
+                  AND (lower(c.number) = me.stem OR (c.number ~ '[0-9][A-Za-z]$' AND lower(left(c.number, -1)) = me.stem))))
           ORDER BY (c.id = me.id) DESC, (c.set_id = me.set_id) DESC, c.name`,
         [Number(productId)]
     );
