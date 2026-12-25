@@ -31,9 +31,12 @@ export async function queueTcgSaleForShipping(orderNumber) {
     // (Luke, 2026-12-24: "Doesnt show picture, need picture", Pikachu - 94/123 (Diamond & Pearl)).
     const unpictured = lines.filter((l) => !byId.get(l.variationId)?.image_url).map((l) => l.name).filter(Boolean);
     const cat = unpictured.length
-        ? await db.query(`SELECT DISTINCT ON (name) name, image_url FROM tcg_cards WHERE name = ANY($1) AND image_url IS NOT NULL ORDER BY name, id`, [unpictured])
+        ? await db.query(`SELECT DISTINCT ON (name) name, image_url, set_id, number FROM tcg_cards WHERE name = ANY($1) AND image_url IS NOT NULL ORDER BY name, id`, [unpictured])
         : [];
-    const byName = new Map(cat.map((r) => [r.name, r.image_url]));
+    // TCGplayer has no picture yet for some new printings: the URL answers 403 (Luke, 2026-12-25: "Cant see pic",
+    // Oshawott (Master Ball Pattern)). Same set + same number is the same artwork, so borrow a sibling's picture.
+    const byName = new Map();
+    for (const r of cat) byName.set(r.name, await workingImage(r));
 
     const items = lines.map((l) => {
         const qty = Number(l.qty) || 1;
@@ -105,4 +108,24 @@ export async function queueTcgSalesForShipping() {
         catch (err) { out.push({ order: order_number, error: String(err?.message || err) }); }
     }
     return out;
+}
+
+async function loads(url) {
+    try {
+        const res = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        return res.ok;
+    } catch {
+        return false;
+    }
+}
+
+async function workingImage(card) {
+    if (await loads(card.image_url)) return card.image_url;
+    if (!card.set_id || !card.number) return card.image_url;
+    const sibs = await db.query(
+        `SELECT image_url FROM tcg_cards WHERE set_id = $1 AND number = $2 AND image_url IS NOT NULL AND image_url <> $3 ORDER BY id`,
+        [card.set_id, card.number, card.image_url]
+    );
+    for (const s of sibs) if (await loads(s.image_url)) return s.image_url;
+    return card.image_url;
 }
