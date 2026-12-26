@@ -89,7 +89,7 @@ export async function identifyScan(query, game) {
     if (!num && !lone) return { best: null, options: [] };
     const full = num ? strip0(`${num[1]}/${num[2]}`).toLowerCase() : null;
     const first = strip0(num ? num[1] : lone[1]).toLowerCase();
-    const rows = await db.query(
+    const byNumber = (g) => db.query(
         `SELECT c.id AS "productId", c.name, c.number AS "collectorNumber", c.image_url AS image, c.market_price::float AS market,
                 s.id AS "groupId", s.category_id::int AS "categoryId", s.name AS "setName", s.abbreviation AS "setCode"
            FROM tcg_cards c JOIN tcg_sets s ON s.id = c.set_id
@@ -97,8 +97,9 @@ export async function identifyScan(query, game) {
             AND lower(regexp_replace(regexp_replace(coalesce(c.number, ''), '\\s', '', 'g'), '(^|/)([a-z]*)0+([0-9])', '\\1\\2\\3', 'gi'))
                 ${full ? "= $2" : "~ ('^' || $2 || '(/|$)')"}
           LIMIT 200`,
-        [game, full || first]
+        [g, full || first]
     );
+    const rows = await byNumber(game);
     const qw = words(q);
     const lq = q.toLowerCase();
     const score = (list) => list
@@ -111,6 +112,29 @@ export async function identifyScan(query, game) {
         .filter((r) => r.nameHit > 0)
         .sort((a, b) => b.score - a.score);
     let scored = score(rows);
+    // A JAPANESE CARD'S NAME IS THE PART THE SCAN GETS WRONG. Luke, 2026-12-26: a Japanese Ceruledge, SV8a 070/187,
+    // read as "Skeledirge sv8a 070/187" every time, was asked for among the English cards, and came back as nothing.
+    // Its set code and number were right. So when no card at this number has the name that was read:
+    //   1. the Japanese card at this number that DOES have the name;
+    //   2. whatever the printed set code + number say, English or Japanese, whatever the name;
+    //   3. no set code read: the Japanese cards at this number, when only one set has it.
+    // 2 and 3 go against the name, so they are offered with pictures, never taken on their own.
+    if (full && (game === "pokemon" || game === "pokemon-japan") && !scored.some((r) => r.nameHit >= 10)) {
+        const japan = game === "pokemon-japan" ? rows : await byNumber("pokemon-japan");
+        const named = score(japan).filter((r) => r.nameHit >= 10);
+        if (named.length) {
+            scored = named;
+        } else {
+            const codes = new Set(lq.split(/[^a-z0-9]+/).filter((w) => /[a-z]/.test(w)));
+            const pool = game === "pokemon-japan" ? rows : [...rows, ...japan];
+            const coded = pool.filter((r) => r.setCode && codes.has(String(r.setCode).toLowerCase()));
+            const oneSet = new Set(japan.map((r) => String(r.groupId))).size === 1 && (game === "pokemon-japan" || !rows.length);
+            const offer = coded.length ? coded : oneSet ? japan : [];
+            if (offer.length) {
+                return { best: null, options: offer.slice(0, 6).map((r) => ({ ...r, productId: Number(r.productId), groupId: Number(r.groupId) })) };
+            }
+        }
+    }
     // The number misread ("7/82" for 76/82, Luke 2026-12-24) leaves no card of that name: find it by NAME, within
     // sets of the same size when the read had one ("/82"), and only a card whose whole name is in the read.
     if (!scored.some((r) => r.nameHit >= 10)) {
