@@ -19,6 +19,8 @@ import { squareFetch } from "@/lib/consignment/square.js";
 // found by name: a variation at 0 or below (listed cards were zeroed), whose name starts with the card name,
 // preferring the condition's abbreviation and the most recently changed. No match → a plain named line, still
 // in the report, just uncategorised; `lines` on the row records which it was.
+// Two lines of one order never share a copy, and a copy listed in exactly that condition comes first. It is still a
+// guess between printings: order-lines.js corrects the order from TCGplayer's product ids once the phone reads it.
 
 const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ";
 const SHIPPING_CENTS = 99; // our TCGplayer shipping setting (Small), charged once per order
@@ -26,7 +28,7 @@ const CONDITION_ABBR = {
     "near mint": "NM", "lightly played": "LP", "moderately played": "MP", "heavily played": "HP", damaged: "DMG",
 };
 
-async function findVariation(name, condition) {
+async function findVariation(name, condition, taken = []) {
     // The base condition only: "Near Mint Reverse Holofoil" is NM. The printing is not in our item names.
     const c = String(condition || "").toLowerCase();
     const base = Object.keys(CONDITION_ABBR).find((k) => c.startsWith(k));
@@ -37,10 +39,11 @@ async function findVariation(name, condition) {
            FROM inventory_feed f
            LEFT JOIN tcg_listing l ON l.variation_id = f.variation_id AND l.active
           WHERE (f.name ILIKE $1 || ' %' OR f.name ILIKE $1) AND f.quantity <= 0
-          ORDER BY (l.variation_id IS NOT NULL) DESC, (f.name ~* ('\\m' || $2 || '\\M')) DESC NULLS LAST,
+            AND NOT (f.variation_id = ANY($4))
+          ORDER BY (l.variation_id IS NOT NULL) DESC, (l.condition = $3) DESC NULLS LAST, (f.name ~* ('\\m' || $2 || '\\M')) DESC NULLS LAST,
                    f.last_change_at DESC NULLS LAST
           LIMIT 1`,
-        [name.replace(/[%_]/g, "\\$&"), abbr || "~none~"]
+        [name.replace(/[%_]/g, "\\$&"), abbr || "~none~", String(condition || ""), taken]
     );
     return rows[0] || null;
 }
@@ -88,7 +91,10 @@ export async function recordTcgSaleInSquare(orderNumber) {
 
         // Split the item money across the cards by their store price (one card: it gets all of it).
         const matched = [];
-        for (const it of items) matched.push({ it, v: await findVariation(it.name, it.condition) });
+        for (const it of items) {
+            const taken = matched.map((m) => m.v?.variation_id).filter(Boolean);
+            matched.push({ it, v: await findVariation(it.name, it.condition, taken) });
+        }
         const weights = matched.map(({ it, v }) => (Number(v?.price) || 1) * (Number(it.qty) || 1));
         const wSum = weights.reduce((a, b) => a + b, 0) || 1;
         let left = itemsCents;

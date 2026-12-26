@@ -1,6 +1,7 @@
 import "server-only";
 
 import { db } from "@/lib/db";
+import { correctOrderLines } from "@/lib/tcgplayer/order-lines.js";
 
 // ── THE CHROME ADD-ON'S SIDE OF THE QUEUE ────────────────────────────────────────────────────────────────────
 // TCGplayer's login is behind a human check, so no server can sign in. Luke's always-on PC has Chrome signed in to
@@ -85,6 +86,8 @@ export async function saveOrderAddress(orderNumber, order) {
             a.city || null, a.territory || null, a.postalCode, a.country === "US" || !a.country ? "US" : a.country,
         ]
     );
+    // The email only named the cards; this order says exactly which ones. The address must save even if this fails.
+    await correctOrderLines(orderNumber, order).catch((e) => console.error("tcg order lines", orderNumber, e?.message || e));
     const fee = Number(order?.transaction?.feeAmount);
     if (Number.isFinite(fee)) {
         await db.query(`UPDATE tcg_sale SET fee_cents = $2 WHERE order_number = $1`, [orderNumber, Math.round(fee * 100)]);
