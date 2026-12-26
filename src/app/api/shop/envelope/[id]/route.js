@@ -18,7 +18,8 @@ const line = (...parts) => parts.filter(Boolean).join(" ");
 
 export async function GET(request, { params }) {
     const { id } = await params;
-    const sig = new URL(request.url).searchParams.get("sig");
+    const query = new URL(request.url).searchParams;
+    const sig = query.get("sig");
     if (!envelopeSigOk(id, sig)) return new Response("Not found", { status: 404 });
 
     const order = await getShopOrderById(id).catch(() => null);
@@ -42,6 +43,11 @@ export async function GET(request, { params }) {
         ? [from.name, line(from.street1, from.street2), `${from.city}, ${from.state} ${from.zip}`]
         : ["The Wolf Den"];
 
+    // One of several envelopes: say so, so the buyer knows the rest is on its way.
+    const n = Number(query.get("n"));
+    const of = Number(query.get("of"));
+    const split = Number.isInteger(n) && Number.isInteger(of) && of > 1 && of < 100 && n >= 1 && n <= of;
+
     const col = (lines, style) =>
         h("div", { style: { display: "flex", flexDirection: "column", ...style } },
             ...lines.map((l, k) => h("div", { key: k, style: { display: "flex" } }, l)));
@@ -50,6 +56,7 @@ export async function GET(request, { params }) {
         h("div", { style: { width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#fff", color: "#000", padding: "56px 64px" } },
             // Return address: top-left, small, where USPS looks for it.
             col(ret, { fontSize: 34, lineHeight: 1.25 }),
+            split ? h("div", { style: { display: "flex", fontSize: 30, fontWeight: 700, marginTop: 14 } }, `ENVELOPE ${n} OF ${of}`) : null,
             // Recipient: big, in a block right of centre and a little below the middle.
             h("div", { style: { display: "flex", flex: 1, alignItems: "center", paddingLeft: 300, paddingTop: 40 } },
                 col(to, { fontSize: 54, fontWeight: 700, lineHeight: 1.25 })),

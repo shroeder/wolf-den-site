@@ -52,8 +52,12 @@ export function serializeShopOrderForAdmin(o) {
         // envelopes and had to be fetched back from the post office. Such an order ships on a bought label only.
         tcgTrackingRequired: tcgTrackingRequired(o),
         // A stamped envelope instead of a bought label: one 4x6 sticker with both addresses (envelope-label.js).
-        envelopeLabelUrl: o.fulfillment_mode === "shipping" && o.shipping_address_line1 && !tcgTrackingRequired(o)
-            ? envelopeLabelUrl(o.id) : null,
+        // Null when the order splits: an app from before the split would print one sticker for all of it.
+        envelopeLabelUrl: envelopeOk(o) && orderEnvelopes(o).length === 1 ? envelopeLabelUrl(o.id) : null,
+        // One entry per envelope: its sticker and the cards that go in it.
+        envelopes: envelopeOk(o)
+            ? orderEnvelopes(o).map((cards, i, all) => ({ url: envelopeLabelUrl(o.id, i + 1, all.length), cards }))
+            : [],
         tcgShipBy: o.tcg_ship_by ? new Date(o.tcg_ship_by).toISOString().slice(0, 10) : null,
         tcgOrderUrl: o.tcg_order_number
             ? `https://sellerportal.tcgplayer.com/orders/${encodeURIComponent(o.tcg_order_number)}`
@@ -104,19 +108,46 @@ function toNullableText(value) {
     return normalized || null;
 }
 
-/** Cards in an order (quantities summed). */
+/** The cards still going out, one name per copy: a refunded line, or the refunded copies of one, isn't shipped. */
+function cardsToShip(o) {
+    return parseItemsJson(o?.items_json).flatMap((it) => {
+        if (it?.outOfStock) return [];
+        const left = Math.max(1, Number(it?.quantity) || 1) - (Number(it?.shortQuantity) || 0);
+        return Array(Math.max(0, left)).fill(it?.name || it?.itemName || "Card");
+    });
+}
+
+/** How many cards an order still ships. */
 export function orderCardCount(o) {
-    return parseItemsJson(o?.items_json).reduce((n, it) => n + Math.max(1, Number(it?.quantity) || 1), 0);
+    return cardsToShip(o).length;
+}
+
+// 3 cards in one envelope was refused by the post office as too heavy for a stamp (Luke, 2026-12-18).
+const CARDS_PER_ENVELOPE = 2;
+
+/**
+ * The order's cards, split into stamped envelopes. Luke, 2026-12-26: "instead of assuming bubble, we can ship as a
+ * few envelopes". Only a TCGplayer order splits: it is all singles, and a website order may be a box.
+ */
+export function orderEnvelopes(o) {
+    const cards = cardsToShip(o);
+    if (!o?.tcg_order_number || cards.length <= CARDS_PER_ENVELOPE) return [cards];
+    const out = [];
+    for (let i = 0; i < cards.length; i += CARDS_PER_ENVELOPE) out.push(cards.slice(i, i + CARDS_PER_ENVELOPE));
+    return out;
+}
+
+function envelopeOk(o) {
+    return o.fulfillment_mode === "shipping" && Boolean(o.shipping_address_line1) && !tcgTrackingRequired(o);
 }
 
 /**
- * A TCGplayer order that ships on a BOUGHT LABEL in a bubble mailer, never a stamped envelope:
- *   - $49.99 or more: TCGplayer won't accept it as shipped without tracking
- *   - more than 2 cards: too heavy for an envelope stamp (Luke, 2026-12-18 — a 3-card envelope was refused
- *     by the post office)
+ * A TCGplayer order that ships on a BOUGHT LABEL in a bubble mailer, never in stamped envelopes: $49.99 or more,
+ * because TCGplayer won't accept it as shipped without tracking. How many cards it is doesn't matter; under that
+ * it goes in as many envelopes as it needs (orderEnvelopes).
  */
 export function tcgTrackingRequired(o) {
-    return Boolean(o?.tcg_order_number) && (Number(o?.total_cents || 0) >= 4999 || orderCardCount(o) > 2);
+    return Boolean(o?.tcg_order_number) && Number(o?.total_cents || 0) >= 4999;
 }
 
 export async function createPendingShopOrder({

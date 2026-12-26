@@ -128,10 +128,10 @@ export async function POST(request, { params }) {
             // Read once, here: the envelope check needs `force`, and the body can only be read once.
             const body = await request.json().catch(() => ({}));
 
-            // A TCGplayer order under $49.99 with 1–2 cards ships in a stamped envelope; no postage is bought for
-            // it — unless staff say so (`force`: the post office rejected the envelope).
+            // A TCGplayer order under $49.99 ships in stamped envelopes; no postage is bought for it — unless
+            // staff say so (`force`: the post office rejected it, or they picked a bubble mailer).
             if (order.tcg_order_number && !tcgTrackingRequired(order) && body.force !== true) {
-                return NextResponse.json({ error: "This TCGplayer order goes in a stamped envelope. Tap \"Buy a label anyway\" if the post office rejected it." }, { status: 400 });
+                return NextResponse.json({ error: "This TCGplayer order goes in stamped envelopes. Tap the buy a label button first if you want a bubble mailer." }, { status: 400 });
             }
 
             if (order.fulfillment_mode !== "shipping") {

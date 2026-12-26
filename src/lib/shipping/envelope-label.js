@@ -12,10 +12,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const SECRET = () => process.env.SHOP_CUSTOMER_SESSION_SECRET || process.env.CONSIGNMENT_SESSION_SECRET || "";
 const sign = (orderId) => createHmac("sha256", SECRET()).update(`envelope:${orderId}`).digest("base64url");
 
-export function envelopeLabelUrl(orderId) {
+/** `n` of `of`: an order split over several envelopes gets one sticker each, marked "1 of 3". */
+export function envelopeLabelUrl(orderId, n = 1, of = 1) {
     if (!orderId || !SECRET()) return null;
     const base = process.env.NEXT_PUBLIC_SITE_URL || "https://www.wolfdengamingmn.com";
-    return `${base.replace(/\/$/, "")}/api/shop/envelope/${encodeURIComponent(orderId)}?sig=${sign(orderId)}`;
+    return `${base.replace(/\/$/, "")}/api/shop/envelope/${encodeURIComponent(orderId)}?sig=${sign(orderId)}${of > 1 ? `&n=${n}&of=${of}` : ""}`;
 }
 
 export function envelopeSigOk(orderId, sig) {
