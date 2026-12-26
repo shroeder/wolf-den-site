@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { sendAdminPush } from "@/lib/push/send.js";
 import { withRequestLogging } from "@/lib/server-logger";
 import { htmlToText, isTcgSaleEmail, parseTcgSaleEmail } from "@/lib/tcgplayer/sale-email.js";
+import { isTcgMessageEmail, parseTcgMessageEmail } from "@/lib/tcgplayer/message-email.js";
 import { syncTcgSalesToSquare } from "@/lib/tcgplayer/square-order.js";
 import { queueTcgSalesForShipping } from "@/lib/tcgplayer/ship-queue.js";
 
@@ -16,6 +17,9 @@ export const dynamic = "force-dynamic";
 // Resend receives the mail and posts an `email.received` event here. The event carries only metadata, so the
 // body is fetched back by id. Every email is stored raw in `inbound_email`; a TCGplayer "have sold!" email also
 // becomes a `tcg_sale` row and a push to the shop (owner + employee phones — somebody on shift ships it).
+//
+// A "Message from Buyer" email becomes a push to the owner's phone that opens the app's TCGplayer Messages tab (Luke,
+// 2026-12-26: "make it notify realtime"; the phone's own check only runs every 30 minutes).
 //
 // Why email at all: TCGplayer gives new sellers no API, and logging into their portal from a script is a ban
 // risk. Gmail forwards from:tcgplayer.com here, so this runs on Vercel whether or not anybody's PC is on.
@@ -64,6 +68,7 @@ export async function POST(request) {
             const from = mail.from || event.data?.from || "";
             const kind = isTcgSaleEmail({ subject, text })
                 ? "tcg_sale"
+                : isTcgMessageEmail({ subject, from }) ? "tcg_message"
                 : /forwarding-noreply@google\.com/i.test(from) ? "gmail_forward_confirm" : "other";
 
             const inserted = await db.query(
@@ -73,6 +78,19 @@ export async function POST(request) {
                  RETURNING id`,
                 [emailId, from, mail.to || [], subject, text, mail.html || null, kind]
             );
+            if (inserted.length && kind === "tcg_message") {
+                const msg = parseTcgMessageEmail({ subject, text });
+                const said = [msg.topic, msg.message].filter(Boolean).join(": ") || "Tap to read it.";
+                const push = await sendAdminPush({
+                    title: `TCGplayer message from ${msg.buyer || "a buyer"}`,
+                    body: said.length > 300 ? `${said.slice(0, 299)}…` : said,
+                    route: "tcgplayer:messages",
+                    channels: ["full"],
+                    sound: { kind: "message" },
+                });
+                logger.info("tcg buyer message", { order: msg.orderNumber, push });
+                return NextResponse.json({ ok: true, kind, order: msg.orderNumber });
+            }
             if (!inserted.length || kind !== "tcg_sale") return NextResponse.json({ ok: true, kind });
 
             const sale = parseTcgSaleEmail(text);
