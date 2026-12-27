@@ -73,6 +73,17 @@ export async function setStartPrice(id, price) {
     return row ? { ok: true } : { ok: false, error: "That card is already in the show." };
 }
 
+/** Every waiting card's starting bid at once: a percentage of its store price, whole dollars, never under $1 (0 = $1 each). */
+export async function setAllStartPrices(percent) {
+    const pct = Number(percent);
+    if (!(pct >= 0 && pct <= 500)) return { ok: false, error: "Pick a percentage between 0 and 500." };
+    // A card with no store price keeps the bid it has: there's nothing to take a percentage of.
+    await db.query(
+        `UPDATE whatnot_card SET start_price = GREATEST(1, ROUND(COALESCE(store_price, 0) * $1::numeric / 100))::int, updated_at = NOW()
+          WHERE status = 'ready' AND (store_price IS NOT NULL OR $1::numeric = 0)`, [pct]);
+    return { ok: true };
+}
+
 /** This one copy leaves Square's count, or says why it can't. */
 async function takeFromSquare(card) {
     const listed = await db.queryOne(`SELECT 1 FROM tcg_listing WHERE variation_id = $1 AND active`, [card.variation_id]);
@@ -91,8 +102,19 @@ async function returnToSquare(card) {
     await patch(card.id, "stock_out = FALSE");
 }
 
-/** Reuse our own shipping profile when it exists, so a show doesn't leave fifty copies of it on the account. */
+const ounces = (w) => Number(w?.value) * ({ ounce: 1, pound: 16, gram: 0.03527, kilogram: 35.27 }[w?.unit] ?? NaN);
+
+/**
+ * Whatnot's own light profile when one is known, else ours. First-Class letter mail (about $1 against $3-4) isn't
+ * offered on listings with a custom shipping profile. The API lists only the seller's own profiles, so Whatnot's is
+ * found on a listing made by hand in Whatnot with one of its standard weights.
+ */
 async function shippingProfile() {
+    const { data: products } = await whatnot("/products?limit=50");
+    const theirs = (products || []).map((p) => p.dimension_profile)
+        .filter((d) => d?.id && d.ownership === "whatnot" && d.active !== false && ounces(d.weight) <= 1)
+        .sort((a, b) => ounces(b.weight) - ounces(a.weight))[0];
+    if (theirs) return { id: theirs.id };
     const { data } = await whatnot("/shipping/dimension_profiles?limit=50");
     const mine = (data || []).find((p) => p.name?.startsWith(PROFILE_NAME) && p.active !== false);
     if (mine) return { id: mine.id };

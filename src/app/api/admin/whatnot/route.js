@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
-import { addCard, listCards, publish, putBack, removeCard, setStartPrice, upcomingShows } from "@/lib/whatnot/cards.js";
+import { addCard, listCards, publish, putBack, removeCard, setAllStartPrices, setStartPrice, upcomingShows } from "@/lib/whatnot/cards.js";
 import { connected, WhatnotError } from "@/lib/whatnot/client.js";
 
 export const runtime = "nodejs";
@@ -13,6 +13,7 @@ export const maxDuration = 90;
 //   GET                                   → { connected, shows, showsError, cards }
 //   POST { action: "add", card }          → a photographed card
 //   POST { action: "price", id, price }   → its starting bid, whole dollars
+//   POST { action: "priceAll", percent }  → every waiting card, % of its store price (0 = $1 each)
 //   POST { action: "publish", id, showId } | { action: "back", id } | { action: "remove", id }
 export async function GET(request) {
     return withRequestLogging(request, "GET /api/admin/whatnot", async ({ logger, internalError }) => {
@@ -38,6 +39,7 @@ export async function POST(request) {
             const id = Number(b.id);
             const r = b.action === "add" ? await addCard(b.card || {})
                 : b.action === "price" ? await setStartPrice(id, b.price)
+                : b.action === "priceAll" ? await setAllStartPrices(b.percent)
                 : b.action === "publish" ? await publish(id, b.showId)
                 : b.action === "back" ? await putBack(id)
                 : b.action === "remove" ? await removeCard(id)
