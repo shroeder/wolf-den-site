@@ -33,6 +33,18 @@ async function findVariation(name, condition, taken = []) {
     const c = String(condition || "").toLowerCase();
     const base = Object.keys(CONDITION_ABBR).find((k) => c.startsWith(k));
     const abbr = base ? CONDITION_ABBR[base] : "";
+    // First, our open listings by TCGplayer's own product name. A card added to Square and listed minutes ago isn't in
+    // inventory_feed yet, or still shows its old count there, so the search below can't see it (Luke, 2026-12-27).
+    const listed = await db.queryOne(
+        `SELECT l.variation_id, c.name, COALESCE(l.price, f.price) AS price
+           FROM tcg_listing l
+           JOIN tcg_cards c ON c.id = CASE WHEN l.product_id ~ '^[0-9]+$' THEN l.product_id::bigint END
+           LEFT JOIN inventory_feed f ON f.variation_id = l.variation_id
+          WHERE l.active AND c.name = $1 AND l.condition = $2 AND NOT (l.variation_id = ANY($3))
+          ORDER BY l.listed_at LIMIT 1`,
+        [name, String(condition || ""), taken]
+    );
+    if (listed) return listed;
     // A variation we know we listed (tcg_listing) beats a same-named one that merely happens to be at 0.
     const rows = await db.query(
         `SELECT f.variation_id, f.name, f.price

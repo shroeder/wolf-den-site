@@ -1,6 +1,8 @@
 import "server-only";
 
+import { squareFetch } from "@/lib/consignment/square.js";
 import { db } from "@/lib/db";
+import { pairSaleLines } from "@/lib/tcgplayer/line-remap.js";
 
 // ── WHICH CARD THE BUYER ACTUALLY BOUGHT ─────────────────────────────────────────────────────────────────────
 // TCGplayer's sale email names a card ("Slowpoke", Lightly Played) but not which printing, so at sale time
@@ -93,7 +95,7 @@ export async function planOrderLines(orderNumber, order) {
             name, condition, qty, cents: Number.isFinite(cents) ? cents : null,
             productId: String(p.productId), variationId: mine[0]?.variation_id || null,
             imageUrl: mine[0]?.image_url || productImage(p.productId),
-            categoryName: Array.isArray(mine[0]?.category_names) ? mine[0].category_names[0] || null : null,
+            categoryName: mine[0]?.category_names || null,
         };
     });
     const newItems = lines.map((l) => ({
@@ -142,5 +144,35 @@ export async function correctOrderLines(orderNumber, order) {
             [plan.reopen, plan.saleAt, plan.windowEnd]
         );
     }
+    // The order itself is right by now: a report that couldn't be re-pointed must not undo that.
+    await remapSquareLines(orderNumber).catch((e) => console.error("tcg square lines", orderNumber, e?.message));
     return { corrected: true, reopened: plan.reopen.length, unmatched: plan.lines.filter((l) => !l.variationId).length };
+}
+
+/** Points the sale's Square lines at the corrected cards, so category, name and cost follow in every report. */
+export async function remapSquareLines(orderNumber) {
+    const sale = await db.queryOne(`SELECT square_order_id, items, lines FROM tcg_sale WHERE order_number = $1`, [orderNumber]);
+    if (!sale?.square_order_id) return 0;
+    const { order } = await squareFetch(`/v2/orders/${sale.square_order_id}`);
+    const pairs = pairSaleLines({ items: asArray(sale.items), lines: asArray(sale.lines), squareLines: order?.line_items });
+    if (!pairs.length) return 0;
+    const cat = await squareFetch("/v2/catalog/batch-retrieve", {
+        method: "POST", body: JSON.stringify({ object_ids: pairs.map((p) => p.variationId), include_related_objects: true }),
+    });
+    const itemName = new Map((cat?.related_objects || []).filter((o) => o.type === "ITEM").map((o) => [o.id, o.item_data?.name]));
+    const nameOf = new Map((cat?.objects || []).map((v) => [v.id, itemName.get(v.item_variation_data?.item_id)]));
+    let n = 0;
+    for (const { uid, variationId } of pairs) {
+        if (!nameOf.get(variationId)) continue;
+        await db.query(
+            `INSERT INTO sale_line_remap (order_id, line_uid, variation_id, item_name, note) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (order_id, line_uid) DO UPDATE SET variation_id = $3, item_name = $4, note = $5`,
+            [sale.square_order_id, uid, variationId, nameOf.get(variationId), `TCGplayer ${orderNumber}`]
+        );
+        // Costed already as the card first guessed: drop it, and the next read costs the right one.
+        await db.query(`DELETE FROM cogs_fifo_cost WHERE order_id = $1 AND line_uid = $2 AND variation_id <> $3`,
+            [sale.square_order_id, uid, variationId]);
+        n++;
+    }
+    return n;
 }
