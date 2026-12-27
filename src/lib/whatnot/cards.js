@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getInventoryCounts } from "@/lib/consignment/square";
 import { db } from "@/lib/db";
 import { setCounts } from "@/lib/tcgplayer/listing.js";
-import { whatnot, WhatnotError } from "@/lib/whatnot/client.js";
+import { connected, whatnot, WhatnotError } from "@/lib/whatnot/client.js";
 
 // ── CARDS FOR A WHATNOT SHOW ─────────────────────────────────────────────────────────────────────────────────
 // The app photographs front and back, matches the card to its Square item, and saves it here (migrations/537). Putting
@@ -123,6 +123,7 @@ async function createProduct(card) {
 
 export async function publish(id, showId) {
     if (!showId) return { ok: false, error: "Pick a show first." };
+    if (!connected()) return { ok: false, error: "The Whatnot key isn't set up yet." };
     // One attempt at a time: a double tap must not make two auctions of one card.
     const card = await db.queryOne(
         `UPDATE whatnot_card SET status = 'publishing', last_error = NULL, updated_at = NOW()
