@@ -137,6 +137,7 @@ const BRANDS = [
     { re: /\bdbz\b|dragon ball/i, brand: "Dragon Ball Super" },
     { re: /final fantasy/i, brand: "Final Fantasy TCG" },
     { re: /lorcana/i, brand: "Disney Lorcana" },
+    { re: /riftbound/i, brand: "Riftbound" },
     { re: /star trek|klingon|\bborg\b/i, brand: "Star Trek" },
     { re: /marvel|spider-?man|x-men|avengers/i, brand: "Marvel" },
     { re: /\bdc\b|superman|batman|justice league|wonder woman/i, brand: "DC Comics" },
