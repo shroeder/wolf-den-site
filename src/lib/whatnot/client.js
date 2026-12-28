@@ -51,3 +51,10 @@ export async function whatnot(path, { method = "GET", body } = {}) {
         return json || {};
     }
 }
+
+/** What the key may read, by asking: { orders: "ok" | the reason not, ... }. Nothing from the answers is kept. */
+export async function keyAccess() {
+    const names = ["shows", "products", "orders", "shipments", "customers"];
+    const said = await Promise.all(names.map((n) => whatnot(`/${n}?limit=1`).then(() => "ok", (e) => `${e.status || ""} ${e.message}`.trim())));
+    return Object.fromEntries(names.map((n, i) => [n, said[i]]));
+}
