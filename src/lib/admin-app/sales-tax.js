@@ -1,5 +1,6 @@
 import "server-only";
 
+import { db } from "@/lib/db";
 import { squareFetch } from "@/lib/consignment/square";
 import { ZONE, startOfDayMillis } from "@/lib/admin-app/chicago-day.js";
 
@@ -119,6 +120,23 @@ function addOrder(m, o) {
     }
 }
 
+/**
+ * What the bank says went to the state, by the month it was FOR (a payment in November is October's return). The biggest one
+ * in the month: a second small debit to the same department has been something else.
+ */
+async function paidByMonth() {
+    const rows = await db.query(
+        `SELECT DISTINCT ON (m) m, on_day, paid FROM (
+            SELECT to_char(to_timestamp(date_ms / 1000.0) AT TIME ZONE '${ZONE}' - interval '1 month', 'YYYY-MM') AS m,
+                   to_char(to_timestamp(date_ms / 1000.0) AT TIME ZONE '${ZONE}', 'Mon FMDD') AS on_day, ABS(amount)::float AS paid
+              FROM ledger_entry
+             WHERE amount < -1 AND category = 'Taxes'
+               AND description ~* '(revenue minnesota|mn dept of reven|mn rev pay|minnesota.*revenue|mn department of revenue|^(sales )?tax payment)') p
+          ORDER BY m, paid DESC`
+    ).catch(() => []);
+    return new Map(rows.map((p) => [p.m, { amount: Number(p.paid), on: p.on_day }]));
+}
+
 /** The last `months` calendar months (this one, partial, first), each with what's owed and why. */
 export async function salesTaxMonths({ months = 4 } = {}) {
     const n = Math.min(13, Math.max(1, Math.trunc(months) || 4));
@@ -128,7 +146,7 @@ export async function salesTaxMonths({ months = 4 } = {}) {
     const endMs = Date.now();
 
     const locs = await locationIds();
-    const orders = await ordersBetween(locs, startMs, endMs);
+    const [orders, paid] = await Promise.all([ordersBetween(locs, startMs, endMs), paidByMonth()]);
 
     const byMonth = new Map();
     for (let i = 0; i < n; i++) {
@@ -178,6 +196,7 @@ export async function salesTaxMonths({ months = 4 } = {}) {
             nontaxableSales: toDollars(m.nontaxableSales),
             taxes,
             owed: Math.round(taxCollected * 100) / 100,
+            paid: paid.get(m.month) || null,
             // Tax collected over taxable sales: should sit at the shop's combined rate. Off it = a wrong rate.
             effectiveRate: m.taxableSales > 0 ? Math.round((taxCollected * 100 / m.taxableSales) * 100000) / 1000 : null,
         };
