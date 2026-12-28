@@ -8,7 +8,7 @@ import { ZONE, startOfDayMillis } from "@/lib/admin-app/chicago-day.js";
 // helps me know how much I actually owe each month."
 //
 // Gross sales overstates it three ways, so this reads Square's own completed orders and takes each out:
-//   • TCGPLAYER orders. TCGplayer is the marketplace facilitator: it charges the buyer the tax and remits it
+//   • TCGPLAYER and WHATNOT orders (both counted in tcgplayerSales). TCGplayer is the marketplace facilitator: it charges the buyer the tax and remits it
 //     itself. Those orders land in Square (src/lib/tcgplayer/square-order.js) with NO tax lines and an EXTERNAL
 //     tender, so they are sales the shop made but tax it never held.
 //   • GIFT CARDS and store-credit loads. Selling one is taking a deposit, not a sale; the sale happens when it
@@ -36,9 +36,9 @@ function shiftMonth(key, n) {
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
-function isTcgplayer(order) {
-    if (/tcgplayer/i.test(order.source?.name || "")) return true;
-    return (order.tenders || []).some((t) => t.type === "EXTERNAL" && /tcgplayer/i.test(t.note || t.external_details?.source || ""));
+function isMarketplace(order) {
+    if (/tcgplayer|whatnot/i.test(order.source?.name || "")) return true;
+    return (order.tenders || []).some((t) => t.type === "EXTERNAL" && /tcgplayer|whatnot/i.test(t.note || t.external_details?.source || ""));
 }
 
 async function locationIds() {
@@ -82,7 +82,7 @@ function emptyMonth(key) {
 
 function addOrder(m, o) {
     m.orders += 1;
-    const tcg = isTcgplayer(o);
+    const tcg = isMarketplace(o);
     for (const li of o.line_items || []) {
         const net = cents(li.gross_sales_money) - cents(li.total_discount_money);
         if (li.item_type === "GIFT_CARD") { m.giftCardSales += net; continue; }

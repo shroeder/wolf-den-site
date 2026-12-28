@@ -96,7 +96,7 @@ async function takeFromSquare(card) {
     await patch(card.id, "stock_out = TRUE");
 }
 
-async function returnToSquare(card) {
+export async function returnToSquare(card) {
     const have = (await getInventoryCounts([card.variation_id])).get(card.variation_id) || 0;
     await setCounts([{ variationId: card.variation_id, quantity: have + 1 }], `wn-back-${card.id}-${Date.now()}`);
     await patch(card.id, "stock_out = FALSE");
@@ -194,19 +194,29 @@ export async function publish(id, showId) {
     }
 }
 
+/** No longer for sale on Whatnot. The listing itself stays there, out of every show. */
+export async function leaveShow(card) {
+    await whatnot(`/merchandising/products/${card.whatnot_product_id}`, {
+        method: "POST", body: { shows: { strategy: "REPLACE", show_ids: [] } },
+    });
+}
+
 /** After the show: sold cards are marked sold; an unsold one leaves the show and goes back into Square's count. */
 export async function putBack(id) {
     const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE id = $1 AND status = 'live'`, [id]);
     if (!card) return { ok: false, error: "That card isn't in a show." };
     const v = (await whatnot(`/products/${card.whatnot_product_id}/variants`)).data?.find((x) => x.id === card.whatnot_variant_id);
     if (!v) return { ok: false, error: "Couldn't find it on Whatnot, so nothing was changed. Check it there." };
-    if (v.inventory.available_quantity < 1) {
+    // Its orders say more than the count: a failed payment can leave 0 there on a card we still have.
+    const orders = (await db.query(
+        `SELECT status FROM whatnot_order WHERE lines @> jsonb_build_array(jsonb_build_object('cardId', $1::int))`, [card.id])).map((o) => o.status);
+    if (orders.includes("pending")) return { ok: false, error: "A buyer's payment for it is still going through. Try again in a few minutes." };
+    const gone = v.inventory.available_quantity < 1 && !(orders.length && orders.every((s) => s === "failed" || s === "cancelled"));
+    if (gone) {
         await patch(card.id, "status = 'sold'");
         return { ok: true, sold: true };
     }
-    await whatnot(`/merchandising/products/${card.whatnot_product_id}`, {
-        method: "POST", body: { shows: { strategy: "REPLACE", show_ids: [] } },
-    });
+    await leaveShow(card);
     const claimed = await db.queryOne(
         `UPDATE whatnot_card SET status = 'ready', show_id = NULL, updated_at = NOW() WHERE id = $1 AND status = 'live' RETURNING id`, [id]);
     if (claimed && card.stock_out) await returnToSquare(card);

@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { withRequestLogging } from "@/lib/server-logger";
 import { addCard, listCards, publish, putBack, removeCard, setAllStartPrices, setStartPrice, upcomingShows } from "@/lib/whatnot/cards.js";
-import { connected, keyAccess, WhatnotError } from "@/lib/whatnot/client.js";
+import { connected, WhatnotError } from "@/lib/whatnot/client.js";
+import { syncOrders } from "@/lib/whatnot/orders.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,9 +24,7 @@ export async function GET(request) {
             let shows = [], showsError = null;
             const cards = await listCards();
             if (connected()) await upcomingShows().then((s) => { shows = s; }, (e) => { showsError = e.message; });
-            const access = connected() ? await keyAccess() : null;
-            logger.info("admin.whatnot.key_access", { access });
-            return NextResponse.json({ connected: connected(), access, shows, showsError, cards });
+            return NextResponse.json({ connected: connected(), shows, showsError, cards });
         } catch (error) {
             return internalError(error, { event: "admin.whatnot.failure" });
         }
@@ -43,7 +42,7 @@ export async function POST(request) {
                 : b.action === "price" ? await setStartPrice(id, b.price)
                 : b.action === "priceAll" ? await setAllStartPrices(b.percent)
                 : b.action === "publish" ? await publish(id, b.showId)
-                : b.action === "back" ? await putBack(id)
+                : b.action === "back" ? await syncOrders({ days: 2 }).catch(() => null).then(() => putBack(id))
                 : b.action === "remove" ? await removeCard(id)
                 : { ok: false, error: "Unknown action" };
             return NextResponse.json(r, { status: r.ok ? 200 : 400 });
