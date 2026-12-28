@@ -49,7 +49,7 @@ export async function listCards() {
                 front_url AS front, back_url AS back, show_id AS "showId", last_error AS "lastError",
                 CASE WHEN status = 'publishing' AND updated_at < NOW() - interval '2 minutes' THEN 'ready' ELSE status END AS status
            FROM whatnot_card
-          WHERE status IN ('ready', 'publishing', 'live') OR (status = 'sold' AND updated_at > NOW() - interval '3 days')
+          WHERE kind = 'card' AND (status IN ('ready', 'publishing', 'live') OR (status = 'sold' AND updated_at > NOW() - interval '3 days'))
           ORDER BY id DESC LIMIT 500`
     );
 }
@@ -69,7 +69,7 @@ export async function setStartPrice(id, price) {
     const p = Math.round(Number(price));
     if (!(p >= 1)) return { ok: false, error: "The starting bid has to be at least $1." };
     const row = await db.queryOne(
-        `UPDATE whatnot_card SET start_price = $2, updated_at = NOW() WHERE id = $1 AND status = 'ready' RETURNING id`, [id, p]);
+        `UPDATE whatnot_card SET start_price = $2, updated_at = NOW() WHERE id = $1 AND kind = 'card' AND status = 'ready' RETURNING id`, [id, p]);
     return row ? { ok: true } : { ok: false, error: "That card is already in the show." };
 }
 
@@ -80,7 +80,7 @@ export async function setAllStartPrices(percent) {
     // A card with no store price keeps the bid it has: there's nothing to take a percentage of.
     await db.query(
         `UPDATE whatnot_card SET start_price = GREATEST(1, ROUND(COALESCE(store_price, 0) * $1::numeric / 100))::int, updated_at = NOW()
-          WHERE status = 'ready' AND (store_price IS NOT NULL OR $1::numeric = 0)`, [pct]);
+          WHERE kind = 'card' AND status = 'ready' AND (store_price IS NOT NULL OR $1::numeric = 0)`, [pct]);
     return { ok: true };
 }
 
@@ -149,7 +149,7 @@ export async function publish(id, showId) {
     // One attempt at a time: a double tap must not make two auctions of one card.
     const card = await db.queryOne(
         `UPDATE whatnot_card SET status = 'publishing', last_error = NULL, updated_at = NOW()
-          WHERE id = $1 AND (status = 'ready' OR (status = 'publishing' AND updated_at < NOW() - interval '2 minutes')) RETURNING *`, [id]);
+          WHERE id = $1 AND kind = 'card' AND (status = 'ready' OR (status = 'publishing' AND updated_at < NOW() - interval '2 minutes')) RETURNING *`, [id]);
     if (!card) return { ok: false, error: "That card is already going up or in a show." };
     let out = card.stock_out;
     try {
@@ -203,7 +203,7 @@ export async function leaveShow(card) {
 
 /** After the show: sold cards are marked sold; an unsold one leaves the show and goes back into Square's count. */
 export async function putBack(id) {
-    const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE id = $1 AND status = 'live'`, [id]);
+    const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE id = $1 AND kind = 'card' AND status = 'live'`, [id]);
     if (!card) return { ok: false, error: "That card isn't in a show." };
     const v = (await whatnot(`/products/${card.whatnot_product_id}/variants`)).data?.find((x) => x.id === card.whatnot_variant_id);
     if (!v) return { ok: false, error: "Couldn't find it on Whatnot, so nothing was changed. Check it there." };
@@ -224,7 +224,7 @@ export async function putBack(id) {
 }
 
 export async function removeCard(id) {
-    const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE id = $1 AND status = 'ready'`, [id]);
+    const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE id = $1 AND kind = 'card' AND status = 'ready'`, [id]);
     if (!card) return { ok: false, error: "Take it out of the show first." };
     // Its Whatnot draft goes too. 404 = already gone.
     if (card.whatnot_product_id) {

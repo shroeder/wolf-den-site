@@ -67,6 +67,12 @@ async function save(o) {
     );
 }
 
+/** Three packs are three units in Square, or their cost counts once. An uneven split puts the odd cents on the last one. */
+function byUnit(l) {
+    const each = Math.floor(l.cents / l.qty), last = l.cents - each * (l.qty - 1);
+    return last === each ? [{ ...l, each }] : [{ ...l, qty: l.qty - 1, each }, { ...l, qty: 1, each: last }];
+}
+
 async function ringUp(o) {
     let orderId = o.square_order_id;
     if (!orderId) {
@@ -74,8 +80,8 @@ async function ringUp(o) {
             idempotency_key: `wn-order-${o.order_id}`,
             order: {
                 location_id: LOCATION_ID, reference_id: `whatnot-${o.order_id}`.slice(0, 40), source: { name: "Whatnot" },
-                line_items: o.lines.map((l) => ({
-                    quantity: "1", base_price_money: { amount: l.cents, currency: "USD" }, note: `Whatnot${l.qty > 1 ? ` x${l.qty}` : ""}`,
+                line_items: o.lines.flatMap(byUnit).map((l) => ({
+                    quantity: String(l.qty), base_price_money: { amount: l.each, currency: "USD" }, note: "Whatnot",
                     ...(l.variationId ? { catalog_object_id: l.variationId } : { name: `${l.name} (Whatnot)`.slice(0, 500) }),
                 })),
             },
@@ -98,18 +104,18 @@ async function ringUp(o) {
 
 /** Undo the copy Square took for the sale: it already left when the card went into the show. */
 async function undoDecrement(o) {
-    const ids = o.lines.map((l) => l.variationId).filter(Boolean);
-    if (ids.length) {
+    const mine = o.lines.filter((l) => l.variationId);
+    if (mine.length) {
         // The same time on every try, or Square refuses the repeated key.
         const { at } = await db.queryOne(
             `UPDATE whatnot_order SET stock_at = COALESCE(stock_at, NOW()) WHERE order_id = $1 RETURNING stock_at AS at`, [o.order_id]);
         await post("/v2/inventory/changes/batch-create", {
             idempotency_key: `wn-sold-${o.order_id}`,
-            changes: ids.map((id) => ({
+            changes: mine.map((l) => ({
                 type: "ADJUSTMENT",
                 adjustment: {
-                    catalog_object_id: id, location_id: LOCATION_ID, from_state: "NONE", to_state: "IN_STOCK",
-                    quantity: "1", occurred_at: new Date(at).toISOString(),
+                    catalog_object_id: l.variationId, location_id: LOCATION_ID, from_state: "NONE", to_state: "IN_STOCK",
+                    quantity: String(l.qty), occurred_at: new Date(at).toISOString(),
                 },
             })),
         });
@@ -123,7 +129,7 @@ async function sold(o) {
         if (!o.square_payment_id) await ringUp(o);
         if (!o.stock_done) await undoDecrement(o);
     }
-    await db.query(`UPDATE whatnot_card SET status = 'sold', sold_order_id = $1, updated_at = NOW() WHERE id = ANY($2) AND status = 'live'`,
+    await db.query(`UPDATE whatnot_card SET status = 'sold', sold_order_id = $1, updated_at = NOW() WHERE id = ANY($2) AND kind = 'card' AND status = 'live'`,
         [o.order_id, o.lines.map((l) => l.cardId).filter(Boolean)]);
 }
 

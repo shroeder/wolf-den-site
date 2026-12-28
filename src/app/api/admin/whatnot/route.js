@@ -6,6 +6,7 @@ import { addCard, listCards, publish, putBack, removeCard, setAllStartPrices, se
 import { connected, WhatnotError } from "@/lib/whatnot/client.js";
 import { moneySummary } from "@/lib/whatnot/ledger.js";
 import { syncOrders } from "@/lib/whatnot/orders.js";
+import { listPacks, publishPack, putBackPack } from "@/lib/whatnot/packs.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,8 @@ export const maxDuration = 90;
 // The app's Whatnot screen (src/lib/whatnot/cards.js).
 //   GET                                   → { connected, shows, showsError, cards }
 //   GET ?money=1                          → the Money tab (ledger.js moneySummary)
+//   GET ?packs=1                          → { packs } for pack rips (packs.js)
+//   POST { action: "packUp", variationId, count, price, seen, showId } | { action: "packBack", id }
 //   POST { action: "add", card }          → a photographed card
 //   POST { action: "price", id, price }   → its starting bid, whole dollars
 //   POST { action: "priceAll", percent }  → every waiting card, % of its store price (0 = $1 each)
@@ -24,6 +27,7 @@ export async function GET(request) {
         if (authError) return authError;
         try {
             if (new URL(request.url).searchParams.get("money")) return NextResponse.json(await moneySummary());
+            if (new URL(request.url).searchParams.get("packs")) return NextResponse.json({ packs: await listPacks() });
             let shows = [], showsError = null;
             const cards = await listCards();
             if (connected()) await upcomingShows().then((s) => { shows = s; }, (e) => { showsError = e.message; });
@@ -46,6 +50,8 @@ export async function POST(request) {
                 : b.action === "priceAll" ? await setAllStartPrices(b.percent)
                 : b.action === "publish" ? await publish(id, b.showId)
                 : b.action === "back" ? await syncOrders({ days: 2 }).catch(() => null).then(() => putBack(id))
+                : b.action === "packUp" ? await publishPack(b)
+                : b.action === "packBack" ? await syncOrders({ days: 2 }).then(() => putBackPack(id))
                 : b.action === "remove" ? await removeCard(id)
                 : { ok: false, error: "Unknown action" };
             return NextResponse.json(r, { status: r.ok ? 200 : 400 });
