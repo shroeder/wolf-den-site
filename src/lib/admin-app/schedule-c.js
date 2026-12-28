@@ -220,7 +220,7 @@ function toDo({ y, today, said, unnamedTotal }) {
 export async function scheduleC({ year } = {}) {
     const today = dayKey(Date.now());
     const y = Number(year) || (today.slice(5, 7) <= "10" ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4)));
-    const [entries, rows, trades, copies, before] = await Promise.all([
+    const [entries, rows, trades, copies, before, handed] = await Promise.all([
         listEntries({ limit: 100000 }),
         // Not the line-by-line stock list: the screen never needs it.
         db.query("SELECT sales, stock - 'lines' AS stock, stock_at, answers FROM tax_year WHERE year = $1", [y]),
@@ -232,6 +232,14 @@ export async function scheduleC({ year } = {}) {
                FROM trade WHERE source <> 'vault_buyback' AND to_char(traded_at AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
         db.query("SELECT taken_on::text AS day FROM tax_year_copy WHERE year = $1 ORDER BY taken_on DESC LIMIT 1", [y]),
         db.queryOne("SELECT sales->'consignorsOwed' AS owed FROM tax_year WHERE year = $1", [y - 1]),
+        // Stock bought partly with our own cards: the whole price is booked as a buy, so whatever cash didn't cover was cards.
+        db.queryOne(
+            `SELECT COALESCE(SUM(GREATEST(ABS(e.amount) - COALESCE(c.paid, 0), 0)), 0)::float AS cards
+               FROM ledger_entry e
+               LEFT JOIN (SELECT entry_id, ABS(SUM(amount)) AS paid FROM cash_ledger GROUP BY entry_id) c ON c.entry_id = e.entry_id
+              WHERE e.type = 'Inventory'
+                AND ((e.payment_method ILIKE 'cash on hand' AND e.notes LIKE '%Traded product:%') OR e.payment_method LIKE 'Trade:%')
+                AND to_char(to_timestamp(e.date_ms / 1000.0) AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
     ]);
     const row = rows[0] || {};
     const sales = row.sales || null;
@@ -274,8 +282,9 @@ export async function scheduleC({ year } = {}) {
     // ⚠️ A SWAP IS A SALE AND A PURCHASE. Goods handed over for cards ring up in Square at $0, so without adding them to line 1
     // the shop looks like it paid for the cards and gave the goods away: $15,574 of false loss in 2026. A trade paid with a
     // gift card needs nothing here: the sale is counted when the card is spent.
-    const swapped = trades[0]?.swapped || 0;
-    const traded = (trades[0]?.cash || 0) + (trades[0]?.gift_cards || 0) + swapped;
+    // Cards handed to a supplier are the same thing, but that buy is already in the books, so only the sale half is added.
+    const swapped = (trades[0]?.swapped || 0) + (handed?.cards || 0);
+    const traded = (trades[0]?.cash || 0) + (trades[0]?.gift_cards || 0) + (trades[0]?.swapped || 0);
     const purchases = bought + traded + (said("ownCards") || 0) - (said("takenHome") || 0);
     const cogs = stock ? purchases + consignorShare - stock.cost : null;
     const credit = sales?.storeCredit || 0;
