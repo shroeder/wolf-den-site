@@ -24,6 +24,9 @@ import "server-only";
 /** A row's provenance. Plaid writes its id into notes; nothing else does. */
 export const isPlaidRow = (e) => String(e?.notes || "").includes("Plaid ID");
 
+/** What Square charges the shop on the 2nd of every month. */
+const SQUARE_PLAN = 49;
+
 const t = (e) => `${e?.description || ""} ${e?.notes || ""}`.toLowerCase();
 
 // ⚠️ CHECKED BEFORE A ROW'S OWN CATEGORY, and the only rules that are. A hand-entered row's category is
@@ -125,6 +128,12 @@ export function classifySpendRow(e) {
     }
     const own = e?.category && e.category !== "Other" ? BY_CATEGORY[e.category] : null;
     if (own) return { ...own, rule: "category" };
+
+    // Square's monthly plan leaves the bank looking exactly like a card-fee settlement ("SQUARE INC SQ260902"), and only the
+    // amount tells them apart. If Square changes the price, change it here or the plan goes back to being uncounted.
+    if (isPlaidRow(e) && Number(e.amount) === -SQUARE_PLAN && /square inc sq|third party > square/.test(text)) {
+        return { bucket: "Software & hosting", cost: true, why: null, rule: "payee" };
+    }
 
     for (const r of RULES) {
         if (r.re.test(text)) {
