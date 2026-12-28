@@ -561,6 +561,30 @@ export async function writeOffInventory(items, { idempotencyKey } = {}) {
     return { applied: changes.length, counts: results };
 }
 
+/**
+ * What a person just counted on the shelf, as the new truth. PHYSICAL_COUNT, because the phone knows a total and not a
+ * change; stock-moves.js already reads a short count as units that are simply gone.
+ */
+export async function setShelfCount(variationId, quantity) {
+    const payload = await squareFetch("/v2/inventory/changes/batch-create", {
+        method: "POST",
+        body: JSON.stringify({
+            idempotency_key: randomUUID(),
+            changes: [{
+                type: "PHYSICAL_COUNT",
+                physical_count: {
+                    catalog_object_id: variationId,
+                    location_id: getSquareLocationId(),
+                    state: "IN_STOCK",
+                    quantity: String(quantity),
+                    occurred_at: new Date().toISOString(),
+                },
+            }],
+        }),
+    });
+    return payload?.counts || [];
+}
+
 // Move sold quantities out of IN_STOCK so an online-purchased card can't be double-sold in-store.
 // Records an ADJUSTMENT (IN_STOCK -> SOLD) per line. `items` is [{ catalogObjectId, quantity }].
 // Best-effort: callers should not fail a completed order if this throws (payment already captured).

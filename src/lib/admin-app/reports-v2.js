@@ -81,19 +81,23 @@ export async function stockAtCost() {
         cursor = json.cursor || null;
     } while (cursor);
 
-    const [catalog, packCosts, consignors] = await Promise.all([
+    const [catalog, packCosts, consignors, events] = await Promise.all([
         fetchVariationCatalogData([...units.keys()]),
         fetchMysteryPackCosts(),
         db.query("SELECT square_category_id FROM consignors WHERE square_category_id IS NOT NULL AND payout_rate < 1"),
+        eventCategories(),
     ]);
     const guessed = new Set();
     const costs = await resolveUnitCosts(catalog, guessed);
+    const eventIds = new Set(events.map((r) => r.id));
     const theirs = new Set(consignors.map((r) => String(r.square_category_id)));
-    const out = { cost: 0, units: 0, items: 0, retail: 0, guessedCost: 0, guessedItems: 0, noCostItems: 0, consignedUnits: 0, lines: [] };
+    const out = { cost: 0, units: 0, items: 0, retail: 0, guessedCost: 0, guessedItems: 0, noCostItems: 0, consignedUnits: 0, notStock: 0, lines: [] };
     for (const [id, n] of units) {
         const item = catalog.get(id);
         if (!item || item.raw?.is_deleted) continue;
         if (theirs.has(item.squareCategoryId)) { out.consignedUnits += n; continue; }
+        // A pre-order that hasn't arrived and a seat at an event both carry a Square quantity, and neither is on a shelf.
+        if (/^\[pre-?order\]/i.test(item.name || "") || eventIds.has(item.squareCategoryId)) { out.notStock += n; continue; }
         const each = packCosts.get(id) ?? costs.get(id) ?? 0;
         const isGuess = !packCosts.has(id) && guessed.has(id);
         out.items += 1; out.units += n; out.cost += n * each; out.retail += n * (Number(item.catalogUnitPrice) || 0);
@@ -101,6 +105,17 @@ export async function stockAtCost() {
         if (isGuess) { out.guessedItems += 1; out.guessedCost += n * each; }
         out.lines.push([id, n, Math.round(each * 100), isGuess ? 1 : 0, item.name]);
     }
+    return out;
+}
+
+async function eventCategories() {
+    const out = [];
+    let cursor = null;
+    do {
+        const j = await squareGet(`/v2/catalog/list?types=CATEGORY${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        for (const c of j.objects || []) if (/^events?$/i.test((c.category_data?.name || "").trim())) out.push({ id: c.id });
+        cursor = j.cursor || null;
+    } while (cursor);
     return out;
 }
 
