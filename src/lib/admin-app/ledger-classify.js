@@ -24,8 +24,8 @@ import "server-only";
 /** A row's provenance. Plaid writes its id into notes; nothing else does. */
 export const isPlaidRow = (e) => String(e?.notes || "").includes("Plaid ID");
 
-/** What Square charges the shop on the 2nd of every month. */
-const SQUARE_PLAN = 49;
+/** What Square charges the shop on the 2nd of every month: the $49 plan, and payroll at $35 plus $6 for each person paid. */
+const SQUARE_PLANS = [49, 41, 47];
 
 const t = (e) => `${e?.description || ""} ${e?.notes || ""}`.toLowerCase();
 
@@ -65,6 +65,10 @@ const RULES = [
       why: "collected from customers and passed through — not the shop's money" },
     { re: /atm ?\/? ?trans|atm withdrawal/, bucket: "Cash to the drawer", cost: false,
       why: "cash moving to the till, not spend" },
+    { re: /square monthly bill|^svcs|googlesvcs/, bucket: "Software & hosting", cost: true },
+    { re: /chamber of commerce/, bucket: "Dues", cost: true },
+    // A refund handed over from the drawer. The tax form takes it off sales (see cashRefunds there), so it isn't a bill too.
+    { re: /customer refund/, bucket: "Customer refunds", cost: false, why: "money back to a customer, taken off sales" },
     { re: /square inc sq\b|square inc sq2|^square inc/, bucket: "Square fees & settlement", cost: false,
       why: "card fees are already netted out of merchandise profit" },
     { re: /visa provisioning|service charge/, bucket: "Bank charges", cost: true },
@@ -131,7 +135,7 @@ export function classifySpendRow(e) {
 
     // Square's monthly plan leaves the bank looking exactly like a card-fee settlement ("SQUARE INC SQ260902"), and only the
     // amount tells them apart. If Square changes the price, change it here or the plan goes back to being uncounted.
-    if (isPlaidRow(e) && Number(e.amount) === -SQUARE_PLAN && /square inc sq|third party > square/.test(text)) {
+    if (isPlaidRow(e) && SQUARE_PLANS.includes(-Number(e.amount)) && /square inc sq|third party > square/.test(text)) {
         return { bucket: "Software & hosting", cost: true, why: null, rule: "payee" };
     }
 

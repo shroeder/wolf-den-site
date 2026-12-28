@@ -220,7 +220,7 @@ function toDo({ y, today, said, unnamedTotal }) {
 export async function scheduleC({ year } = {}) {
     const today = dayKey(Date.now());
     const y = Number(year) || (today.slice(5, 7) <= "10" ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4)));
-    const [entries, rows, trades, copies, before, handed] = await Promise.all([
+    const [entries, rows, trades, copies, before, handed, drawerRefunds] = await Promise.all([
         listEntries({ limit: 100000 }),
         // Not the line-by-line stock list: the screen never needs it.
         db.query("SELECT sales, stock - 'lines' AS stock, stock_at, answers FROM tax_year WHERE year = $1", [y]),
@@ -240,6 +240,7 @@ export async function scheduleC({ year } = {}) {
               WHERE e.type = 'Inventory'
                 AND ((e.payment_method ILIKE 'cash on hand' AND e.notes LIKE '%Traded product:%') OR e.payment_method LIKE 'Trade:%')
                 AND to_char(to_timestamp(e.date_ms / 1000.0) AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
+        db.query("SELECT entry_id, ABS(amount)::float AS paid FROM cash_ledger WHERE source = 'refund' AND amount < 0 AND to_char(occurred_on, 'YYYY') = $1", [String(y)]),
     ]);
     const row = rows[0] || {};
     const sales = row.sales || null;
@@ -288,8 +289,13 @@ export async function scheduleC({ year } = {}) {
     const purchases = bought + traded + (said("ownCards") || 0) - (said("takenHome") || 0);
     const cogs = stock ? purchases + consignorShare - stock.cost : null;
     const credit = sales?.storeCredit || 0;
-    const sold = sales ? sales.net + swapped - credit : null;
-    const gross = sales ? sold + sales.returns : null;
+    // Refunds paid from the drawer never reach Square. Some are in the books and some only in the cash log, so count each entry once.
+    const handRefunds = inYear.filter((e) => e.type === "Expense" && !isPlaidRow(e) && /customer refund/i.test(e.description || ""));
+    const cashRefunds = sum(handRefunds, (e) => Math.abs(e.amount))
+        + sum(drawerRefunds.filter((c) => !handRefunds.some((e) => e.entryId === c.entry_id)), (c) => c.paid);
+    const returns = sales ? sales.returns + cashRefunds : null;
+    const sold = sales ? sales.net + swapped - credit - cashRefunds : null;
+    const gross = sales ? sold + returns : null;
     const income = sales && cogs !== null ? sold - cogs : null;
 
     const rate = MILE_RATES[y];
@@ -302,7 +308,7 @@ export async function scheduleC({ year } = {}) {
     const L = (line, label, amount, status, note = null) => ({ line, label, amount: amount === null ? null : r2(amount), status, note });
     const other = [
         ["Shop equipment under $2,500 each", gear], ["Software and website", spent("Software & hosting")],
-        ["Shipping", spent("Shipping")], ["Bank charges", spent("Bank charges")], ["Startup costs", spent("Startup")],
+        ["Shipping", spent("Shipping")], ["Bank charges", spent("Bank charges")], ["Startup costs", spent("Startup")], ["Dues", spent("Dues")],
     ].filter(([, a]) => a > 0);
     const expenses = [
         L("8", "Advertising", spent("Advertising"), "ready"),
@@ -346,7 +352,7 @@ export async function scheduleC({ year } = {}) {
         sections: [
             { title: "Income", lines: [
                 L("1", "Gross receipts", gross, "check", `Everything rung up in Square, with TCGplayer and Whatnot, before fees and without sales tax. Includes ${usd(swapped)} of things you swapped for cards, which Square rings at $0. Leaves out ${usd(credit)} paid with store credit, which was never new money. Compare it with the 1099-K forms you get in January.`),
-                L("2", "Returns", sales?.returns ?? null, "ready"),
+                L("2", "Returns", returns, "ready", cashRefunds ? `Includes ${usd(cashRefunds)} given back in cash.` : null),
                 L("4", "Cost of goods sold", cogs, "check", "From the stock section below."),
                 L("7", "Gross income", income, "check"),
             ] },
