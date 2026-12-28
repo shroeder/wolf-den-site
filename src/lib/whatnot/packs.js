@@ -25,6 +25,7 @@ const BOXES = [
     [/ultra.?premium/i, { size: "Wolf Den ultra premium box", oz: 96, dims: [18, 14, 7] }],
     [/\btin\b/i, { size: "Wolf Den tin", oz: 24, dims: [10, 8, 5] }],
     [/booster bundle/i, { size: "Wolf Den booster bundle", oz: 12, dims: [8, 6, 4] }],
+    [/elite trainer|\betb\b/i, { size: "Wolf Den elite trainer box", oz: 48, dims: [12, 10, 6] }],
     [/collection|box/i, { size: "Wolf Den collection box", oz: 32, dims: [15, 11, 4] }],
 ];
 const boxOf = (name) => BOXES.find(([rx]) => rx.test(name))?.[1];
