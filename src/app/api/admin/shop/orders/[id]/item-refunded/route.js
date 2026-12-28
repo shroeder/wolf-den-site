@@ -4,6 +4,7 @@ import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { sendOrderItemRefundedEmail } from "@/lib/shop-order-email.js";
 import { getShopOrderById } from "@/lib/shop-orders";
 import { withRequestLogging } from "@/lib/server-logger";
+import { whatnotRefusal } from "@/lib/whatnot/shipments.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +62,7 @@ export async function POST(request, { params }) {
             if (!order) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
+            if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
 
             const lineNames = parseItems(order.items_json)
                 .map((i) => String(i?.name || i?.itemName || i?.title || "").trim())

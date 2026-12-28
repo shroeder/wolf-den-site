@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { withRequestLogging } from "@/lib/server-logger";
 import { connected } from "@/lib/whatnot/client.js";
-import { runSync } from "@/lib/whatnot/orders.js";
+import { runSync } from "@/lib/whatnot/sync.js";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;

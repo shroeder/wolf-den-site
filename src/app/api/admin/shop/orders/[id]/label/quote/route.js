@@ -5,6 +5,7 @@ import { getShopOrderById } from "@/lib/shop-orders";
 import { buildParcel, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
 import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 import { withRequestLogging } from "@/lib/server-logger";
+import { whatnotRefusal } from "@/lib/whatnot/shipments.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ export async function POST(request, { params }) {
         try {
             const order = await getShopOrderById(id);
             if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+            if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
 
             const body = await request.json().catch(() => ({}));
             const estimate = buildParcel(order.items_json || []);

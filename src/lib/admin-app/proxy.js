@@ -12,6 +12,7 @@ import { createServerLogger } from "@/lib/server-logger";
 import { expandShopOrderLines } from "@/lib/admin-app/shop-order-lines.js";
 import { annotateFifoCosts } from "@/lib/admin-app/fifo-annotate.js";
 import { remapSaleLines } from "@/lib/admin-app/sale-remap.js";
+import { realFeesInPayments } from "@/lib/whatnot/ledger.js";
 
 const proxyLogger = createServerLogger({ source: "api", subsystem: "admin-app-proxy" });
 
@@ -374,6 +375,11 @@ export async function handleProxy(request, upstreamKey, context) {
             .catch(() => responseBody);
         responseBody = await annotateFifoCosts(responseBody)
             .catch(() => responseBody);
+    }
+
+    // Whatnot's real fee, once its financial report has it, in place of the estimate the sale was rung up with.
+    if (upstreamKey === "square" && upstreamResponse.ok && path.startsWith("/v2/payments")) {
+        responseBody = await realFeesInPayments(responseBody).catch(() => responseBody);
     }
 
     // Everything the admin app sends to OpenAI comes through here, so this one place covers the whole app —

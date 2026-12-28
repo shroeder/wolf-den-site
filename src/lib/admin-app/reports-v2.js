@@ -348,6 +348,13 @@ async function fetchProcessingFeesByOrderId(paymentIdsByOrderId) {
         );
         for (const r of rows) if (!fees.has(r.square_order_id)) fees.set(r.square_order_id, Number(r.fee_cents) / 100);
     } catch (error) { logger.warn("reports_v2.tcg_fee_lookup_failed", { message: error?.message }); }
+    // Whatnot's real fee replaces the estimate on the payment (src/lib/whatnot/ledger.js).
+    try {
+        const { realFees } = await import("@/lib/whatnot/ledger.js");
+        const ids = [...paymentIdsByOrderId.keys()];
+        const real = await realFees(ids);
+        for (const id of ids) if (real.has(id)) fees.set(id, real.get(id) / 100);
+    } catch (error) { logger.warn("reports_v2.whatnot_fee_lookup_failed", { message: error?.message }); }
     return fees;
 }
 

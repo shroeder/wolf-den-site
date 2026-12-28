@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { buildParcel } from "@/lib/shipping/easypost";
 import { envelopeLabelUrl } from "@/lib/shipping/envelope-label.js";
+import { whatnotForApp } from "@/lib/whatnot/shipments.js";
 import { SHIPPING_BOXES, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 
 function parseItemsJson(itemsJson) {
@@ -37,13 +38,15 @@ export function serializeShopOrderForAdmin(o) {
         // A TCGplayer order has no address here (it is on TCGplayer's packing slip), so no label can be bought.
         // ⚠️ AND A TCGPLAYER ORDER UNDER $49.99 GETS NO LABEL AT ALL: it goes in a stamped envelope. Luke,
         // 2026-12-17: "we don't want to accidentally spend more money than we need to." The label route refuses too.
-        canBuyLabel: o.fulfillment_mode === "shipping" && !(o.tcg_order_number && !o.shipping_address_line1)
+        canBuyLabel: o.fulfillment_mode === "shipping" && !o.whatnot_shipment_id && !(o.tcg_order_number && !o.shipping_address_line1)
             && !(o.tcg_order_number && !tcgTrackingRequired(o)),
         // An envelope order the post office sent back: a label can still be bought, on purpose, with one more
         // tap ("Buy a label anyway"). Archived or not — the reprint/rebuy has to work after the fact.
         canForceLabel: o.fulfillment_mode === "shipping" && Boolean(o.tcg_order_number && o.shipping_address_line1)
             && !tcgTrackingRequired(o),
         cardCount: orderCardCount(o),
+        // Set only on a Whatnot package (src/lib/whatnot/shipments.js): the app draws its own card for it.
+        whatnot: whatnotForApp(o),
         // Set only on a TCGplayer sale (src/lib/tcgplayer/ship-queue.js): the app shows its order number, the
         // ship-by date and an "Open on TCGplayer" button, and hides Cancel & refund (that happens on TCGplayer).
         tcgOrderNumber: o.tcg_order_number || null,
@@ -63,7 +66,7 @@ export function serializeShopOrderForAdmin(o) {
             ? `https://sellerportal.tcgplayer.com/orders/${encodeURIComponent(o.tcg_order_number)}`
             : null,
         // The shop boxes staff pick from at the scale (see SHIPPING_BOXES).
-        shippingBoxes: o.fulfillment_mode === "shipping" ? SHIPPING_BOXES.map((b) => ({ id: b.id, name: b.name })) : [],
+        shippingBoxes: o.fulfillment_mode === "shipping" && !o.whatnot_shipment_id ? SHIPPING_BOXES.map((b) => ({ id: b.id, name: b.name })) : [],
         estimatedWeightOz: o.fulfillment_mode === "shipping" ? buildParcel(parseItemsJson(o.items_json)).weight : null,
         paidServiceName: o.fulfillment_mode === "shipping"
             ? (shippingServiceByEasyPostName(o.shipping_service) || (o.easypost_rate_id ? null : shippingServiceFor(null)))?.name || null

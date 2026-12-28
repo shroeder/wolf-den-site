@@ -6,6 +6,7 @@ import { sendOrderStatusEmail } from "@/lib/shop-order-email.js";
 import { buildParcel, buyShippingLabel, getShipment, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
 import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 import { withRequestLogging } from "@/lib/server-logger";
+import { whatnotRefusal } from "@/lib/whatnot/shipments.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -119,6 +120,7 @@ export async function POST(request, { params }) {
             if (!order) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
+            if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
 
             if (order.shipping_label_url) {
                 // Already purchased — return it rather than buying a second label.

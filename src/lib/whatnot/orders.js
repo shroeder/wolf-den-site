@@ -3,7 +3,7 @@ import "server-only";
 import { refundSquarePayment, squareFetch } from "@/lib/consignment/square";
 import { db } from "@/lib/db";
 import { leaveShow, returnToSquare } from "@/lib/whatnot/cards.js";
-import { keyAccess, whatnot } from "@/lib/whatnot/client.js";
+import { whatnot } from "@/lib/whatnot/client.js";
 import { estimateFee, orderMoney, splitCents } from "@/lib/whatnot/money.js";
 
 // ── A WHATNOT SALE, IN SQUARE ────────────────────────────────────────────────────────────────────────────────
@@ -18,15 +18,15 @@ import { estimateFee, orderMoney, splitCents } from "@/lib/whatnot/money.js";
 // says NOW, not from the event, so repeats and out-of-order events change nothing; every Square call has a fixed key.
 
 const LOCATION_ID = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID || "L8WYW1RYVANBQ";
-const PAID = ["pending_fulfillment", "completed"];
-const DEAD = ["cancelled", "failed"];
+export const PAID = ["pending_fulfillment", "completed"];
+export const DEAD = ["cancelled", "failed"];
 const LEFT_US = ["dropped_off", "in_transit", "delivered", "failed", "cancelled_tracking_stuck", "cancelled_not_shipped_with_dropoff"];
 
 const post = (path, body) => squareFetch(path, { method: "POST", body: JSON.stringify(body) });
 const set = (id, sets, values = []) =>
     db.query(`UPDATE whatnot_order SET ${sets}, updated_at = NOW() WHERE order_id = $1`, [id, ...values]);
 
-async function pages(path, keepGoing = () => true) {
+export async function pages(path, keepGoing = () => true) {
     const out = [];
     let cursor = null;
     do {
@@ -128,13 +128,13 @@ async function sold(o) {
 }
 
 async function undone(o) {
-    if (o.square_payment_id && !o.square_refund_id) {
+    if (o.square_payment_id && !o.square_refund_id && o.item_cents > o.refunded_cents) {
         // Whatnot already gave the buyer their money back; this is Square's record of it. No money moves here.
         const r = await refundSquarePayment({
-            paymentId: o.square_payment_id, amountCents: o.item_cents,
+            paymentId: o.square_payment_id, amountCents: o.item_cents - o.refunded_cents,
             reason: `Whatnot order ${o.order_id} ${o.status}`, idempotencyKey: `wn-refund-${o.order_id}`,
         });
-        await set(o.order_id, "square_refund_id = $2", [r?.id || "done"]);
+        await set(o.order_id, "square_refund_id = $2, refunded_cents = item_cents", [r?.id || "done"]);
     }
     // Only cards this order had sold. One whose payment never went through is still in the show, and stays there.
     const cards = await db.query(`SELECT * FROM whatnot_card WHERE sold_order_id = $1 AND status = 'sold'`, [o.order_id]);
@@ -145,6 +145,12 @@ async function undone(o) {
         if (shipment && LEFT_US.includes(shipment.status)) {
             await db.query(`UPDATE whatnot_card SET last_error = $2, updated_at = NOW() WHERE id = $1`,
                 [card.id, "Cancelled after it shipped. If it comes back, add it to stock by hand."]);
+            continue;
+        }
+        // We cancelled it because the card can't be sent: it leaves Whatnot and does NOT go back in Square's count.
+        if (["item_damaged", "item_missing", "item_sold"].includes(o.cancel_reason)) {
+            await leaveShow(card);
+            await db.query(`UPDATE whatnot_card SET status = 'removed', last_error = $2, updated_at = NOW() WHERE id = $1`, [card.id, `Cancelled: ${o.cancel_reason.replace("item_", "")}`]);
             continue;
         }
         // Off Whatnot first: back on our shelf while still for sale there is how a card sells twice.
@@ -192,19 +198,4 @@ export async function syncOrders({ days = 21 } = {}) {
     const open = await db.query(`SELECT order_id FROM whatnot_order WHERE settled_status IS DISTINCT FROM status ORDER BY placed_at`);
     for (const { order_id } of open) await settle(order_id).catch((e) => errors.push(`${order_id}: ${e.message}`));
     return { orders: orders.length, settled: open.length - errors.length, errors };
-}
-
-/** The 5-minute job: sync, and keep a note of how it went and what the key may read. */
-export async function runSync() {
-    const last = await db.queryOne(`SELECT access, access_at FROM whatnot_sync WHERE id = 1`);
-    const stale = !last?.access || Object.values(last.access).some((v) => v !== "ok") || Date.now() - new Date(last.access_at) > 36e5;
-    const access = stale ? await keyAccess() : last.access;
-    const result = access.orders === "ok" ? await syncOrders().catch((e) => ({ errors: [e.message] })) : { errors: [`orders: ${access.orders}`] };
-    await db.query(
-        `INSERT INTO whatnot_sync (id, ran_at, result, access, access_at) VALUES (1, NOW(), $1::jsonb, $2::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET ran_at = NOW(), result = $1::jsonb, access = $2::jsonb,
-             access_at = CASE WHEN $3 THEN NOW() ELSE whatnot_sync.access_at END`,
-        [JSON.stringify(result), JSON.stringify(access), stale]
-    );
-    return { result, access };
 }

@@ -10,6 +10,7 @@ import { getShopOrderById } from "@/lib/shop-orders";
 import { APOLOGY_CREDIT_CENTS, apologyCreditToken, zeroOutOrderStock } from "@/lib/shop/out-of-stock.js";
 import { SITE_URL } from "@/lib/site";
 import { withRequestLogging } from "@/lib/server-logger";
+import { whatnotRefusal } from "@/lib/whatnot/shipments.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,7 @@ export async function POST(request, { params }) {
             const cid = String(body?.catalogObjectId || "").trim();
             const order = await getShopOrderById(id);
             if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+            if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
             const items = parseItems(order.items_json);
             const line = items.find((i) => String(i?.catalogObjectId || "") === cid);
             if (!line) return NextResponse.json({ error: "That card isn't on this order." }, { status: 400 });

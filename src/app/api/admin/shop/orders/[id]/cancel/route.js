@@ -10,6 +10,7 @@ import { getShopOrderById, setShopOrderCancelled } from "@/lib/shop-orders";
 import { enqueueTcgTask } from "@/lib/tcgplayer/tasks.js";
 import { db } from "@/lib/db";
 import { withRequestLogging } from "@/lib/server-logger";
+import { whatnotRefusal } from "@/lib/whatnot/shipments.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +62,7 @@ export async function POST(request, { params }) {
             if (!order) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
+            if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
             // ── A TCGPLAYER SALE ────────────────────────────────────────────────────────────────────────
             // The buyer paid TCGplayer, so the refund itself happens THERE: it is queued for the TCGplayer
             // driver (src/lib/tcgplayer/tasks.js). Here we undo our side — the Square sale that recorded it
