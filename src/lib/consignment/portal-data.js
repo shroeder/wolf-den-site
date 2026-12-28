@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getConsignorById } from "@/lib/consignment/config";
+import { db } from "@/lib/db";
 import { getLastPayoutAtForConsignor, getTotalPaidForConsignor, listPayoutsForConsignor } from "@/lib/consignment/payouts";
 import { getInventoryCounts, listConsignorCatalog, searchSalesForVariations } from "@/lib/consignment/square";
 import { listConsignmentTradeSales } from "@/lib/consignment/trade-sales";
@@ -101,6 +102,35 @@ async function buildSummary(consignor, inventory, salesForSummary, options = {},
     };
 }
 
+async function soldSinceLastPayout(consignor, variationLookup, endAt) {
+    const lastPayoutAt = await getLastPayoutAtForConsignor(consignor.id);
+    const startAt = lastPayoutAt || ALL_TIME_SALES_START_AT;
+    const [square, trade] = await Promise.all([
+        searchSalesForVariations(variationLookup, { startAt, endAt }),
+        listConsignmentTradeSales(consignor.id, { startAt, endAt }),
+    ]);
+    return { lastPayoutAt, sales: [...square, ...trade] };
+}
+
+/**
+ * What the shop is holding for every consignor right now, by the same since-the-last-payout rule their own page uses.
+ * A payout rate of 1 is a test category, not a consignor.
+ */
+export async function consignorsOwed() {
+    const consignors = await db.query(
+        `SELECT id, display_name, square_category_id, payout_rate FROM consignors
+          WHERE square_category_id IS NOT NULL AND payout_rate > 0 AND payout_rate < 1 ORDER BY display_name`
+    );
+    const endAt = new Date().toISOString();
+    const rows = await Promise.all(consignors.map(async (c) => {
+        const catalog = await listConsignorCatalog(c.square_category_id);
+        const since = await soldSinceLastPayout(c, new Map(catalog.map((item) => [item.id, item])), endAt);
+        const revenue = since.sales.reduce((sum, entry) => sum + Number(entry.revenue || 0), 0);
+        return { name: c.display_name, owed: Math.round(Math.max(0, revenue * Number(c.payout_rate)) * 100) / 100, since: since.lastPayoutAt };
+    }));
+    return rows.filter((r) => r.owed > 0);
+}
+
 async function buildDashboard(consignor, options = {}) {
     portalDataLogger.info("consignment.portal_data.build_dashboard.started", {
         consignorId: consignor.id,
@@ -153,13 +183,7 @@ async function buildDashboard(consignor, options = {}) {
     // It is the cheapest of the three reads: a few weeks of orders against a handful of variations, where
     // the all-time pass walks the shop's whole order history. Somebody who has never been paid reckons from
     // the beginning, which is the same answer the old lifetime sum would have given them.
-    const lastPayoutAt = await getLastPayoutAtForConsignor(consignor.id);
-    const sinceStart = lastPayoutAt || ALL_TIME_SALES_START_AT;
-    const [sinceSquare, sinceTrade] = await Promise.all([
-        searchSalesForVariations(variationLookup, { startAt: sinceStart, endAt: nowIso }),
-        listConsignmentTradeSales(consignor.id, { startAt: sinceStart, endAt: nowIso }),
-    ]);
-    const sinceLastPayout = { lastPayoutAt, sales: [...sinceSquare, ...sinceTrade] };
+    const sinceLastPayout = await soldSinceLastPayout(consignor, variationLookup, nowIso);
 
     const summary = await buildSummary(consignor, inventory, salesForSummary, options, sinceLastPayout);
 

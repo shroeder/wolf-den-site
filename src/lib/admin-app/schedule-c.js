@@ -2,6 +2,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { squareFetch } from "@/lib/consignment/square";
+import { consignorsOwed } from "@/lib/consignment/portal-data.js";
 import { ZONE, startOfDayMillis } from "@/lib/admin-app/chicago-day.js";
 import { listEntries } from "@/lib/ledger/ledger.js";
 import { reconcileSpend, classifySpendRow, isPlaidRow } from "@/lib/admin-app/ledger-classify.js";
@@ -42,9 +43,14 @@ export const ANSWERS = [
 ];
 const ANSWER_KEYS = new Set(ANSWERS.map((a) => a.key));
 
-/** Every payment's fee for the year. The payments LIST carries them, a page of 100 at a time. */
+/**
+ * Every payment's fee for the year, and what was paid with store credit. The payments LIST carries both, a page of 100 at a time.
+ *
+ * ⚠️ STORE CREDIT IS NOT MONEY. Buying credit already rings up as a sale, so ringing up what it buys counts it twice; and credit
+ * nobody bought (a card sold back, a prize, a trade-in at the counter) was never money at all. $2,740 of false sales in 2026.
+ */
 async function feesPaid(startMs, endMs) {
-    let square = 0, marketplace = 0;
+    let square = 0, marketplace = 0, storeCredit = 0;
     const outside = new Map();
     let cursor = "";
     do {
@@ -54,6 +60,7 @@ async function feesPaid(startMs, endMs) {
         for (const p of page.payments || []) {
             if (p.status !== "COMPLETED") continue;
             for (const f of p.processing_fee || []) square += Number(f?.amount_money?.amount) || 0;
+            if (/^store credit$/i.test(p.external_details?.source || "")) storeCredit += (Number(p.amount_money?.amount) || 0) - (Number(p.refunded_money?.amount) || 0);
             const cut = Number(p.external_details?.source_fee_money?.amount) || 0;
             if (cut > 0 && p.order_id) outside.set(p.order_id, cut);
         }
@@ -68,7 +75,7 @@ async function feesPaid(startMs, endMs) {
     for (const t of tcg) if (!outside.has(t.square_order_id)) outside.set(t.square_order_id, Number(t.fee_cents));
     const real = outside.size ? await realFees([...outside.keys()]).catch(() => new Map()) : new Map();
     for (const [id, c] of outside) marketplace += real.has(id) ? Number(real.get(id)) : c;
-    return { square: r2(square / 100), marketplace: r2(marketplace / 100) };
+    return { square: r2(square / 100), marketplace: r2(marketplace / 100), storeCredit: r2(storeCredit / 100) };
 }
 
 async function squareSales(year) {
@@ -117,7 +124,8 @@ export function copyYearFor(today) {
 export async function takeTaxYearSnapshot() {
     const today = dayKey(Date.now());
     const year = Number(today.slice(0, 4));
-    const [sales, stock] = await Promise.all([squareSales(year), stockAtCost()]);
+    const [sold, stock, owed] = await Promise.all([squareSales(year), stockAtCost(), consignorsOwed()]);
+    const sales = { ...sold, consignorsOwed: owed };
     if (!stock.items) throw new Error("Square returned no stock; keeping the last count");
     await db.query(
         `INSERT INTO tax_year (year, sales, stock, stock_at, updated_at) VALUES ($1, $2::jsonb, $3::jsonb, NOW(), NOW())
@@ -126,10 +134,12 @@ export async function takeTaxYearSnapshot() {
     );
     if (today.slice(5, 7) === "01") {
         const last = await squareSales(year - 1);
-        await db.query("UPDATE tax_year SET sales = $2::jsonb, updated_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(last)]);
+        // Merged, so what was owed to consignors on December 31 survives: a January payout would wipe it from a fresh count.
+        await db.query("UPDATE tax_year SET sales = COALESCE(sales, '{}'::jsonb) || $2::jsonb, updated_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(last)]);
         const row = await db.queryOne("SELECT stock_at FROM tax_year WHERE year = $1", [year - 1]);
         if (row && missedLastCount(today, row.stock_at)) {
-            await db.query("UPDATE tax_year SET stock = $2::jsonb, stock_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(stock)]);
+            await db.query("UPDATE tax_year SET stock = $2::jsonb, stock_at = NOW(), sales = sales || $3::jsonb WHERE year = $1",
+                [year - 1, JSON.stringify(stock), JSON.stringify({ consignorsOwed: owed })]);
         }
     }
     const copied = copyYearFor(today);
@@ -210,7 +220,7 @@ function toDo({ y, today, said, unnamedTotal }) {
 export async function scheduleC({ year } = {}) {
     const today = dayKey(Date.now());
     const y = Number(year) || (today.slice(5, 7) <= "10" ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4)));
-    const [entries, rows, trades, copies] = await Promise.all([
+    const [entries, rows, trades, copies, before] = await Promise.all([
         listEntries({ limit: 100000 }),
         // Not the line-by-line stock list: the screen never needs it.
         db.query("SELECT sales, stock - 'lines' AS stock, stock_at, answers FROM tax_year WHERE year = $1", [y]),
@@ -221,6 +231,7 @@ export async function scheduleC({ year } = {}) {
                     COALESCE(SUM(credit_total), 0)::float AS swapped
                FROM trade WHERE source <> 'vault_buyback' AND to_char(traded_at AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
         db.query("SELECT taken_on::text AS day FROM tax_year_copy WHERE year = $1 ORDER BY taken_on DESC LIMIT 1", [y]),
+        db.queryOne("SELECT sales->'consignorsOwed' AS owed FROM tax_year WHERE year = $1", [y - 1]),
     ]);
     const row = rows[0] || {};
     const sales = row.sales || null;
@@ -233,6 +244,10 @@ export async function scheduleC({ year } = {}) {
 
     // The rule's "Consignor payouts" also catches every bare Venmo, which could be a stock buy. Only a named one counts.
     const consignorPaid = sum(inYear.filter((e) => e.type === "Expense" && !isPlaidRow(e) && /consign/i.test(e.description || "")), (e) => Math.abs(e.amount));
+    // Their share of what sold is a cost the day it sells, so add what's still owed and leave out what was last year's.
+    const owedNow = Array.isArray(sales?.consignorsOwed) ? sales.consignorsOwed : [];
+    const consignorOwed = sum(owedNow, (c) => c.owed);
+    const consignorShare = consignorPaid + consignorOwed - sum(Array.isArray(before?.owed) ? before.owed : [], (c) => c.owed);
     // Bank rows with no name on them. Nothing here is deducted until somebody says what it was.
     const unnamed = inYear.filter((e) => e.type === "Expense" && isPlaidRow(e) && Math.abs(e.amount) >= 20 && !recon.twins.has(e.entryId))
         .filter((e) => classifySpendRow(e).rule === "unidentified" || /^venmo$/i.test((e.description || "").trim()))
@@ -262,9 +277,11 @@ export async function scheduleC({ year } = {}) {
     const swapped = trades[0]?.swapped || 0;
     const traded = (trades[0]?.cash || 0) + (trades[0]?.gift_cards || 0) + swapped;
     const purchases = bought + traded + (said("ownCards") || 0) - (said("takenHome") || 0);
-    const cogs = stock ? purchases + consignorPaid - stock.cost : null;
-    const gross = sales ? sales.net + sales.returns + swapped : null;
-    const income = sales && cogs !== null ? sales.net + swapped - cogs : null;
+    const cogs = stock ? purchases + consignorShare - stock.cost : null;
+    const credit = sales?.storeCredit || 0;
+    const sold = sales ? sales.net + swapped - credit : null;
+    const gross = sales ? sold + sales.returns : null;
+    const income = sales && cogs !== null ? sold - cogs : null;
 
     const rate = MILE_RATES[y];
     const miles = said("milesFirstHalf") !== null || said("milesSecondHalf") !== null;
@@ -303,7 +320,7 @@ export async function scheduleC({ year } = {}) {
     // The four numbers, in Luke's words. The official lines are in `sections`.
     const simple = {
         rows: net === null ? [] : [
-            { label: "What you sold, after refunds", amount: r2(sales.net + swapped) },
+            { label: "What you sold, after refunds", amount: r2(sold) },
             { label: "What that stuff cost you", amount: r2(-cogs) },
             { label: "Bills for running the shop", amount: r2(-totalExpenses) },
         ],
@@ -319,7 +336,7 @@ export async function scheduleC({ year } = {}) {
         net: net === null ? null : r2(net),
         sections: [
             { title: "Income", lines: [
-                L("1", "Gross receipts", gross, "check", `Everything rung up in Square, with TCGplayer and Whatnot, before fees and without sales tax. Includes ${usd(swapped)} of things you swapped for cards, which Square rings at $0. Compare it with the 1099-K forms you get in January.`),
+                L("1", "Gross receipts", gross, "check", `Everything rung up in Square, with TCGplayer and Whatnot, before fees and without sales tax. Includes ${usd(swapped)} of things you swapped for cards, which Square rings at $0. Leaves out ${usd(credit)} paid with store credit, which was never new money. Compare it with the 1099-K forms you get in January.`),
                 L("2", "Returns", sales?.returns ?? null, "ready"),
                 L("4", "Cost of goods sold", cogs, "check", "From the stock section below."),
                 L("7", "Gross income", income, "check"),
@@ -328,7 +345,8 @@ export async function scheduleC({ year } = {}) {
             { title: "Stock", lines: [
                 L("35", "Stock on January 1", 0, "ready", "The shop opened this year."),
                 L("36", "Stock you bought", purchases, "check", `Buys ${usd(bought)}, trade-ins ${usd(traded)}.`),
-                L("39", "Paid to consignors", consignorPaid, "ready"),
+                L("39", "Consignors' share", consignorShare, "check",
+                    `Paid ${usd(consignorPaid)}, still owed ${usd(consignorOwed)}${owedNow.length ? ` (${owedNow.map((c) => `${c.name} ${usd(c.owed)}`).join(", ")})` : ""}.`),
                 L("41", "Stock left on December 31, at cost", stock ? stock.cost : null, dec31 ? "ready" : "check",
                     stock ? `${dec31 ? "Saved on December 31." : "Tonight's count so far. It saves itself on December 31."} ${stock.guessedItems ? `${stock.guessedItems} items have no cost on record, so ${usd(stock.guessedCost)} of this is a guess.` : ""}`.trim() : null),
                 L("42", "Cost of goods sold", cogs, "check"),
