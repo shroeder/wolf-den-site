@@ -65,11 +65,16 @@ export async function countChecklist() {
         ok: true, round, yearEnd,
         title: yearEnd ? "Year-end stock count" : "Stock count",
         intro: yearEnd
-            ? "Count everything on the shelf before you leave on Thursday. Go top to bottom. The most valuable things come first in every list."
+            ? [
+                "Why this matters: the shop's taxes depend on exactly what's on the shelf when the year ends. We only get one shot, because once January sales start nobody can go back and check.",
+                "If Square says we have something we don't, the shop pays tax on stuff that isn't there. So the real number is always the right answer, even when it's lower. Coming up short isn't a problem. Guessing is.",
+                "How it works: go top to bottom and finish before you leave Thursday. The most valuable things come first, so if time runs short you've already done the ones that matter most. Every number saves as you go, so you can stop to help a customer and pick up where you left off.",
+            ].join("\n\n")
             : "Go top to bottom. The most valuable things come first in every list.",
         first: [
             "Pull every card and box that's already sold and waiting to go out. Don't count those.",
-            "Check the back room, the case and the shelves for each thing before you type a number.",
+            "If something looks short, check the back room, the case and the shelves before you type the number.",
+            "Not sure about something? Ask Luke. Don't guess.",
         ],
         categories, items, done, left: items - done, next: ours.find((c) => c.done < c.items)?.name || null,
     };
@@ -183,7 +188,7 @@ export async function runStockCountReminders({ dryRun = false, now = new Date(),
         if (alert) sent.push({ key: "finished", ...alert, channels: ["full", "employee"] });
     } else if (win.preOpen) {
         if (win.untilOpen <= 45 && !state.start) {
-            await push("start", "Year-end stock count today", `${list.left} items to count before you leave tonight. Tap to start with ${list.next}.`, ["employee"]);
+            await push("start", "Year-end stock count today", `The shop's taxes depend on tonight's count, and we only get one shot. ${list.left} items to go, most valuable first. Tap to start.`, ["employee"]);
             state.start = now.getTime(); state.last = now.getTime();
         }
     } else if (minute < 23 * 60 + 45) {
