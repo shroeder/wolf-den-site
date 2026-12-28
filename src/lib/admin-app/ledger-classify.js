@@ -32,6 +32,11 @@ const t = (e) => `${e?.description || ""} ${e?.notes || ""}`.toLowerCase();
 // money collected from customers and handed to the state. Only the payee separates them, and filing the
 // remittance as a cost overstated the year by $3,581.07.
 const PRE_RULES = [
+    // Written on a bank row by hand once somebody worked out what it was: the cost is on another entry, or isn't one.
+    { re: /already counted:|covered by mileage/, bucket: "Already counted", cost: false,
+      why: "the same money is on another entry" },
+    { re: /cash withdrawal by check/, bucket: "Cash to the drawer", cost: false,
+      why: "cash moving to the till, not spend" },
     // The bank has named the same payee four ways ("Revenue Minnesota Department" since November 2026).
     // "Minnesota Department of Labor & Industry" is Plaid's wrong guess at one of them: the bank's own text on that
     // debit (2026-10-14, $1,141) reads "MN DEPT OF REVEN MN REV PAY". Workers comp here is a private policy.
