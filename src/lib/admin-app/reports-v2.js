@@ -62,6 +62,48 @@ async function squareGet(path) {
     return r.json();
 }
 
+/**
+ * Everything Square says is on the shelf right now, at what it COST. For the year-end count a tax return asks for.
+ * A consignor's stock is theirs, so it is left out; an item nobody recorded a cost for is counted separately, not guessed.
+ */
+export async function stockAtCost() {
+    const locationIds = await fetchLocationIds();
+    const units = new Map();
+    let cursor = null;
+    do {
+        const { json } = await squarePost("/v2/inventory/counts/batch-retrieve", {
+            location_ids: locationIds, states: ["IN_STOCK"], limit: 1000, ...(cursor ? { cursor } : {}),
+        });
+        for (const c of json.counts || []) {
+            const q = Number(c.quantity) || 0;
+            if (q > 0) units.set(c.catalog_object_id, (units.get(c.catalog_object_id) || 0) + q);
+        }
+        cursor = json.cursor || null;
+    } while (cursor);
+
+    const [catalog, packCosts, consignors] = await Promise.all([
+        fetchVariationCatalogData([...units.keys()]),
+        fetchMysteryPackCosts(),
+        db.query("SELECT square_category_id FROM consignors WHERE square_category_id IS NOT NULL AND payout_rate < 1"),
+    ]);
+    const guessed = new Set();
+    const costs = await resolveUnitCosts(catalog, guessed);
+    const theirs = new Set(consignors.map((r) => String(r.square_category_id)));
+    const out = { cost: 0, units: 0, items: 0, retail: 0, guessedCost: 0, guessedItems: 0, noCostItems: 0, consignedUnits: 0, lines: [] };
+    for (const [id, n] of units) {
+        const item = catalog.get(id);
+        if (!item || item.raw?.is_deleted) continue;
+        if (theirs.has(item.squareCategoryId)) { out.consignedUnits += n; continue; }
+        const each = packCosts.get(id) ?? costs.get(id) ?? 0;
+        const isGuess = !packCosts.has(id) && guessed.has(id);
+        out.items += 1; out.units += n; out.cost += n * each; out.retail += n * (Number(item.catalogUnitPrice) || 0);
+        if (!each) out.noCostItems += 1;
+        if (isGuess) { out.guessedItems += 1; out.guessedCost += n * each; }
+        out.lines.push([id, n, Math.round(each * 100), isGuess ? 1 : 0]);
+    }
+    return out;
+}
+
 async function fetchLocationIds() {
     const j = await squareGet("/v2/locations");
     return (j.locations || []).map((l) => l.id).filter(Boolean);
@@ -210,7 +252,7 @@ function unitCostAttributeCents(catalogObject) {
  * dashboard and are usually stale or absent. Trusting them first silently mis-stated profit.
  * See [[square-unit-cost-storage]].
  */
-async function resolveUnitCosts(catalogByVariationId) {
+async function resolveUnitCosts(catalogByVariationId, guessed = null) {
     const out = new Map();
     // 65%-of-list guesses, parked until the real costs have had their turn.
     const estimated = new Map();
@@ -259,7 +301,7 @@ async function resolveUnitCosts(catalogByVariationId) {
     // figure in our own table is never even asked for — and those are the same items, the traded
     // singles. Square's entered cost, then what we recorded paying, then the guess.
     for (const [variationId, c] of estimated) {
-        if (!out.has(variationId)) out.set(variationId, c / 100);
+        if (!out.has(variationId)) { out.set(variationId, c / 100); guessed?.add(variationId); }
     }
     return out;
 }

@@ -1,0 +1,249 @@
+import "server-only";
+
+import { db } from "@/lib/db";
+import { squareFetch } from "@/lib/consignment/square";
+import { ZONE, startOfDayMillis } from "@/lib/admin-app/chicago-day.js";
+import { listEntries } from "@/lib/ledger/ledger.js";
+import { reconcileSpend, classifySpendRow, isPlaidRow } from "@/lib/admin-app/ledger-classify.js";
+import { stockAtCost } from "@/lib/admin-app/reports-v2.js";
+import { salesTaxMonths } from "@/lib/admin-app/sales-tax.js";
+import { realFees } from "@/lib/whatnot/ledger.js";
+
+// ── THE SHOP'S SCHEDULE C, LINE BY LINE ─────────────────────────────────────────────────────────────────────
+// Luke, 2026-12-28: "we need to figure out all the important fields that I'm going to have to fill in when we do our
+// taxes." A one-owner LLC files its business on Schedule C of the owner's Form 1040, so this is that form, in its
+// own order, with our number in each box and an honest word on how solid it is:
+//   ready    the books answer it
+//   check    we have a number, and a named reason to look at it before filing
+//   you      only Luke (or Square Payroll) knows; he types it in and it is kept in tax_year.answers
+//
+// Rules taken from the IRS's 2026 Schedule C instructions (irs.gov/instructions/i1040sc):
+//   • Sales tax collected for the state is in neither gross receipts nor the deductions.
+//   • Stock is deducted when it SELLS: purchases less what is still on the shelf at cost on December 31.
+//   • An item of equipment up to $2,500 can be deducted outright, as an "other expense" (de minimis safe harbor).
+// Money Luke puts in or takes out is not income or an expense, so it is on no line.
+
+const MILE_RATES = { 2026: { firstHalf: 0.725, secondHalf: 0.76 } };
+const DE_MINIMIS = 2500;
+
+const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+const dayKey = (ms) => dayFmt.format(new Date(ms));
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const sum = (rows, f) => rows.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+
+// What Luke can type in. `line` is where it lands.
+export const ANSWERS = [
+    { key: "wages", line: "26", label: "Total wages before taxes came out", help: "Square Payroll's yearly report. The bank only shows what left the account." },
+    { key: "payrollTaxes", line: "23", label: "Payroll taxes the shop paid", help: "The employer's share only, from the same report." },
+    { key: "milesFirstHalf", line: "9", label: "Business miles, January to June", help: "Restock runs and shows. Not driving from home to the shop.", unit: "miles" },
+    { key: "milesSecondHalf", line: "9", label: "Business miles, July to December", unit: "miles" },
+    { key: "takenHome", line: "36", label: "Cost of stock you kept for yourself", help: "It comes off what the shop bought." },
+    { key: "ownCards", line: "36", label: "Cost of your own cards you put on the shelf", help: "What you paid for them, if they were never in the books." },
+];
+const ANSWER_KEYS = new Set(ANSWERS.map((a) => a.key));
+
+/** Every payment's fee for the year. The payments LIST carries them, a page of 100 at a time. */
+async function feesPaid(startMs, endMs) {
+    let square = 0, marketplace = 0;
+    const outside = new Map();
+    let cursor = "";
+    do {
+        const qs = new URLSearchParams({ begin_time: new Date(startMs).toISOString(), end_time: new Date(endMs).toISOString(), limit: "100", sort_order: "ASC" });
+        if (cursor) qs.set("cursor", cursor);
+        const page = await squareFetch(`/v2/payments?${qs}`);
+        for (const p of page.payments || []) {
+            if (p.status !== "COMPLETED") continue;
+            for (const f of p.processing_fee || []) square += Number(f?.amount_money?.amount) || 0;
+            const cut = Number(p.external_details?.source_fee_money?.amount) || 0;
+            if (cut > 0 && p.order_id) outside.set(p.order_id, cut);
+        }
+        cursor = page.cursor || "";
+    } while (cursor);
+
+    // The same two corrections the profit report makes: TCGplayer sales rung up before the fee went on the payment,
+    // and Whatnot's real fee in place of the estimate.
+    const tcg = await db.query(
+        `SELECT s.square_order_id, s.fee_cents FROM tcg_sale s WHERE s.square_order_id IS NOT NULL AND s.fee_cents IS NOT NULL`
+    ).catch(() => []);
+    for (const t of tcg) if (!outside.has(t.square_order_id)) outside.set(t.square_order_id, Number(t.fee_cents));
+    const real = outside.size ? await realFees([...outside.keys()]).catch(() => new Map()) : new Map();
+    for (const [id, c] of outside) marketplace += real.has(id) ? Number(real.get(id)) : c;
+    return { square: r2(square / 100), marketplace: r2(marketplace / 100) };
+}
+
+async function squareSales(year) {
+    const now = new Date();
+    const back = (now.getUTCFullYear() - year) * 12 + now.getUTCMonth() + 1;
+    const [tax, fees] = await Promise.all([
+        salesTaxMonths({ months: Math.min(13, back + 1) }),
+        feesPaid(startOfDayMillis(`${year}-01-01`), Math.min(Date.now(), startOfDayMillis(`${year + 1}-01-01`))),
+    ]);
+    const months = tax.months.filter((m) => m.month.startsWith(`${year}-`));
+    return {
+        ...fees,
+        net: r2(sum(months, (m) => m.totalSales)),
+        returns: r2(sum(months, (m) => m.returns)),
+        marketplaceSales: r2(sum(months, (m) => m.tcgplayerSales)),
+        salesTax: r2(sum(months, (m) => m.owed)),
+        months: months.length,
+    };
+}
+
+/**
+ * The nightly record, 11:50 PM in the winter. Overwrites the year's row each night, so after New Year's Eve it holds the
+ * December 31 shelf for good. January also refreshes last year's SALES (late refunds, Whatnot's real fees), never its stock.
+ */
+export async function takeTaxYearSnapshot() {
+    const year = Number(dayKey(Date.now()).slice(0, 4));
+    const [sales, stock] = await Promise.all([squareSales(year), stockAtCost()]);
+    if (!stock.items) throw new Error("Square returned no stock; keeping the last count");
+    await db.query(
+        `INSERT INTO tax_year (year, sales, stock, stock_at, updated_at) VALUES ($1, $2::jsonb, $3::jsonb, NOW(), NOW())
+         ON CONFLICT (year) DO UPDATE SET sales = EXCLUDED.sales, stock = EXCLUDED.stock, stock_at = NOW(), updated_at = NOW()`,
+        [year, JSON.stringify(sales), JSON.stringify(stock)]
+    );
+    if (dayKey(Date.now()).slice(5, 7) === "01") {
+        const last = await squareSales(year - 1);
+        await db.query("UPDATE tax_year SET sales = $2::jsonb, updated_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(last)]);
+    }
+    return { year, stockCost: r2(stock.cost), items: stock.items, sales: sales.net };
+}
+
+export async function saveAnswer({ year, key, value }) {
+    if (!ANSWER_KEYS.has(key)) throw new Error("Unknown field");
+    const n = value === null || value === "" ? null : Number(value);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) throw new Error("Enter a number");
+    await db.query(
+        `INSERT INTO tax_year (year, answers) VALUES ($1, $2::jsonb)
+         ON CONFLICT (year) DO UPDATE SET answers = tax_year.answers || EXCLUDED.answers, updated_at = NOW()`,
+        [year, JSON.stringify({ [key]: n })]
+    );
+}
+
+export async function scheduleC({ year } = {}) {
+    const today = dayKey(Date.now());
+    const y = Number(year) || (today.slice(5, 7) <= "10" ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4)));
+    const [entries, rows, trades] = await Promise.all([
+        listEntries({ limit: 100000 }),
+        // Not the line-by-line stock list: the screen never needs it.
+        db.query("SELECT sales, stock - 'lines' AS stock, stock_at, answers FROM tax_year WHERE year = $1", [y]),
+        // What the shop gave for cards over the counter. The card vault's buy-backs are a game balance, not a purchase.
+        db.query(
+            `SELECT COALESCE(SUM(cash_total - cash_in_total), 0)::float AS cash,
+                    COALESCE(SUM(gift_card_total), 0)::float AS gift_cards,
+                    COALESCE(SUM(credit_total), 0)::float AS swapped
+               FROM trade WHERE source <> 'vault_buyback' AND to_char(traded_at AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
+    ]);
+    const row = rows[0] || {};
+    const sales = row.sales || null;
+    const stock = row.stock || null;
+    const answers = row.answers || {};
+    const said = (k) => (answers[k] === null || answers[k] === undefined ? null : Number(answers[k]));
+    const inYear = entries.filter((e) => dayKey(e.date).startsWith(`${y}-`));
+    const recon = reconcileSpend(inYear);
+    const spent = (...names) => sum(recon.buckets.filter((b) => names.includes(b.bucket)), (b) => b.amount);
+
+    // The rule's "Consignor payouts" also catches every bare Venmo, which could be a stock buy. Only a named one counts.
+    const consignorPaid = sum(inYear.filter((e) => e.type === "Expense" && !isPlaidRow(e) && /consign/i.test(e.description || "")), (e) => Math.abs(e.amount));
+    // Bank rows with no name on them. Nothing here is deducted until somebody says what it was.
+    const unnamed = inYear.filter((e) => e.type === "Expense" && isPlaidRow(e) && Math.abs(e.amount) >= 20 && !recon.twins.has(e.entryId))
+        .filter((e) => classifySpendRow(e).rule === "unidentified" || /^venmo$/i.test((e.description || "").trim()))
+        .map((e) => ({ date: dayKey(e.date), amount: r2(Math.abs(e.amount)), name: (e.description || "").trim() || "No name from the bank" }))
+        .sort((a, b) => b.amount - a.amount);
+    // Stock charged twice within a week for the same money: a pending charge and its final one, or a buy typed in twice.
+    // Still counted, because two real orders can match; the screen lists them so somebody looks.
+    const stockRows = inYear.filter((e) => Math.abs(e.amount) >= 100 && !recon.twins.has(e.entryId) && classifySpendRow(e).bucket === "Inventory & stock")
+        .sort((a, b) => a.date - b.date);
+    const doubles = [];
+    const used = new Set();
+    for (const [i, a] of stockRows.entries()) {
+        const b = used.has(a.entryId) ? null : stockRows.slice(i + 1).find((x) => !used.has(x.entryId)
+            && Math.round(x.amount * 100) === Math.round(a.amount * 100) && x.date - a.date <= 7 * 864e5 && isPlaidRow(x) === isPlaidRow(a));
+        if (!b) continue;
+        used.add(b.entryId);
+        doubles.push({ date: dayKey(a.date), again: dayKey(b.date), amount: r2(Math.abs(a.amount)), name: (a.description || "").trim() });
+    }
+    doubles.sort((a, b) => b.amount - a.amount);
+    const bigGear = inYear.filter((e) => e.type === "Expense" && e.category === "Fixtures" && Math.abs(e.amount) > DE_MINIMIS);
+    const gear = spent("Fixtures") - sum(bigGear, (e) => Math.abs(e.amount));
+
+    const bought = spent("Inventory & stock");
+    // ⚠️ A SWAP IS A SALE AND A PURCHASE. Goods handed over for cards ring up in Square at $0, so without adding them to line 1
+    // the shop looks like it paid for the cards and gave the goods away: $15,574 of false loss in 2026. A trade paid with a
+    // gift card needs nothing here: the sale is counted when the card is spent.
+    const swapped = trades[0]?.swapped || 0;
+    const traded = (trades[0]?.cash || 0) + (trades[0]?.gift_cards || 0) + swapped;
+    const purchases = bought + traded + (said("ownCards") || 0) - (said("takenHome") || 0);
+    const cogs = stock ? purchases + consignorPaid - stock.cost : null;
+    const gross = sales ? sales.net + sales.returns + swapped : null;
+    const income = sales && cogs !== null ? sales.net + swapped - cogs : null;
+
+    const rate = MILE_RATES[y];
+    const miles = said("milesFirstHalf") !== null || said("milesSecondHalf") !== null;
+    const car = miles && rate ? (said("milesFirstHalf") || 0) * rate.firstHalf + (said("milesSecondHalf") || 0) * rate.secondHalf : null;
+    const payrollPaid = spent("Wages", "Payroll tax");
+    const payrollSaid = said("wages") !== null && said("payrollTaxes") !== null;
+    const dec31 = row.stock_at && dayKey(new Date(row.stock_at).getTime()) >= `${y}-12-31`;
+
+    const L = (line, label, amount, status, note = null) => ({ line, label, amount: amount === null ? null : r2(amount), status, note });
+    const other = [
+        ["Shop equipment under $2,500 each", gear], ["Software and website", spent("Software & hosting")],
+        ["Shipping", spent("Shipping")], ["Bank charges", spent("Bank charges")], ["Startup costs", spent("Startup")],
+    ].filter(([, a]) => a > 0);
+    const expenses = [
+        L("8", "Advertising", spent("Advertising"), "ready"),
+        L("9", "Car and truck", car, "you", miles ? null : "Type in your miles below."),
+        L("10", "Commissions and fees", sales ? sales.square + sales.marketplace : null, "ready",
+            sales ? `Square ${usd(sales.square)}, TCGplayer and Whatnot ${usd(sales.marketplace)}. Whatnot's part is an estimate until its report comes in.` : null),
+        L("13", "Depreciation", sum(bigGear, (e) => Math.abs(e.amount)), "ready", bigGear.length ? "Equipment over $2,500." : "Nothing you bought cost over $2,500, so it's all under Other expenses."),
+        L("15", "Insurance", spent("Insurance", "Workers comp"), "check", spent("Workers comp") ? `Includes ${usd(spent("Workers comp"))} the bank calls Labor & Industry. It may really be a sales tax payment.` : null),
+        L("20b", "Rent", spent("Rent"), "ready"),
+        L("21", "Repairs", spent("Repairs & services"), "ready"),
+        L("22", "Supplies", spent("Supplies"), "ready"),
+        L("23", "Taxes and licenses", said("payrollTaxes"), "you", said("payrollTaxes") === null ? "Type in the shop's payroll taxes below. Sales tax does not go here." : "Payroll taxes. Sales tax does not go here."),
+        L("24a", "Travel", spent("Travel"), "ready"),
+        L("25", "Utilities", spent("Internet"), "ready"),
+        L("26", "Wages", payrollSaid ? said("wages") : payrollPaid, payrollSaid ? "ready" : "you",
+            payrollSaid ? null : "This is what left the bank for wages and payroll taxes together. The form needs them split: type both in below."),
+        L("27b", "Other expenses", sum(other, (o) => o[1]), "ready", other.map(([n, a]) => `${n} ${usd(a)}`).join(", ")),
+    ];
+    const totalExpenses = sum(expenses, (l) => l.amount);
+    const net = income === null ? null : income - totalExpenses;
+
+    return {
+        year: y,
+        squareAsOf: row.stock_at || null,
+        net: net === null ? null : r2(net),
+        sections: [
+            { title: "Income", lines: [
+                L("1", "Gross receipts", gross, "check", `Everything rung up in Square, with TCGplayer and Whatnot, before fees and without sales tax. Includes ${usd(swapped)} of things you swapped for cards, which Square rings at $0. Compare it with the 1099-K forms you get in January.`),
+                L("2", "Returns", sales?.returns ?? null, "ready"),
+                L("4", "Cost of goods sold", cogs, "check", "From the stock section below."),
+                L("7", "Gross income", income, "check"),
+            ] },
+            { title: "Expenses", lines: [...expenses, L("28", "Total expenses", totalExpenses, "check"), L("31", "Profit or loss", net, "check")] },
+            { title: "Stock", lines: [
+                L("35", "Stock on January 1", 0, "ready", "The shop opened this year."),
+                L("36", "Stock you bought", purchases, "check", `Buys ${usd(bought)}, trade-ins ${usd(traded)}.`),
+                L("39", "Paid to consignors", consignorPaid, "ready"),
+                L("41", "Stock left on December 31, at cost", stock ? stock.cost : null, dec31 ? "ready" : "check",
+                    stock ? `${dec31 ? "Saved on December 31." : "Tonight's count so far. It saves itself on December 31."} ${stock.guessedItems ? `${stock.guessedItems} items have no cost on record, so ${usd(stock.guessedCost)} of this is a guess.` : ""}`.trim() : null),
+                L("42", "Cost of goods sold", cogs, "check"),
+            ] },
+        ],
+        header: [
+            { line: "B", label: "Business code", value: "459120 (hobby, toy and game stores)" },
+            { line: "F", label: "Accounting method", value: "Cash or accrual. Pick one the first year and keep it." },
+            { line: "H", label: "Started this year", value: y === 2026 ? "Yes" : "No" },
+            { line: "I", label: "Paid anyone $2,000 or more who isn't an employee", value: "If yes, they need a 1099-NEC" },
+        ],
+        questions: ANSWERS.map((a) => ({ ...a, value: said(a.key) })),
+        unnamed: { total: r2(sum(unnamed, (u) => u.amount)), rows: unnamed },
+        doubles: { total: r2(sum(doubles, (d) => d.amount)), rows: doubles },
+        facts: { swapped: r2(swapped), salesTax: sales?.salesTax ?? null, payrollPaid: r2(payrollPaid) },
+    };
+}
+
+function usd(n) {
+    return Number(n || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
+}

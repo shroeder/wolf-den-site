@@ -153,6 +153,10 @@
             "schedule": "15 8 * * *"
         },
         {
+            "path": "/api/jobs/tax-year-snapshot",
+            "schedule": "50 5 * * *"
+        },
+        {
             "path": "/api/jobs/ledger-report-bundle",
             "schedule": "45 8 * * *"
         },
