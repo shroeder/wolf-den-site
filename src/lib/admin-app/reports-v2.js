@@ -649,6 +649,22 @@ export async function fetchSaleLines({ lookbackDays = 180, mysteryPackCostByVari
         }
     }
 
+    // A Whatnot giveaway has no Square sale to carry its cost: $0 in, what the prize cost out, on the day it was won.
+    try {
+        const { giveaways } = await import("@/lib/whatnot/ledger.js");
+        const since = Date.now() - lookbackDays * 86400000;
+        for (const g of await giveaways()) {
+            const soldAtMillis = new Date(g.at).getTime();
+            if (!g.cost || soldAtMillis < since) continue;
+            results.push({
+                soldAtMillis, productName: `Whatnot giveaway: ${String(g.name || "prize").replace(/^GIVEAWAY:\s*/i, "")}`,
+                squareCategoryId: null, quantity: 1, netSales: 0, itemId: null, imageUrl: null, variationId: null,
+                cost: g.cost / 100, unitCost: g.cost / 100, processingFee: 0, taxAmount: 0,
+                itemType: ITEM_TYPE_ITEM, tradeCreditUnits: 0,
+            });
+        }
+    } catch (error) { logger.warn("reports_v2.whatnot_giveaways_failed", { message: error?.message }); }
+
     logger.info("reports_v2.lines", { orders: orders.length, lines: results.length, lookbackDays });
     return results;
 }
