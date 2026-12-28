@@ -19,13 +19,15 @@ const cdn = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_in_1000x1
 // Whatnot won't list anything without a photo, and these have none in Square.
 const PHOTO = [[/destined rivals/i, cdn(624683)], [/twilight masquerade/i, cdn(543843)], [/black bolt/i, cdn(630434)]];
 const photoOf = (p) => p.image_url || PHOTO.find(([rx]) => rx.test(p.name))?.[1] || null;
-// Sealed boxes he sells in the show too. Each has its own shipping size (ounces and inches, rounded up): a box on a pack's
-// two-ounce label is postage out of his pocket.
-const BOXES = {
-    ZV2DX7JD6RLFK6WSSNAN47VZ: { size: "Wolf Den collection box", oz: 32, dims: [15, 11, 4] }, // Charizard ex Special Collection
-    "7UO4SUZZDITRCKCUWEHFBFOQ": { size: "Wolf Den ultra premium box", oz: 96, dims: [18, 14, 7] }, // Mega Charizard X ex UPC
-};
-const IS_PACK = `(f.variation_id IN (${Object.keys(BOXES).map((v) => `'${v}'`).join(", ")}) OR ((f.category_names ~* 'pokemon booster packs' OR (f.category_names ~* 'pokemon sealed' AND f.name ~* 'booster pack'))
+// Sealed boxes he sells in the show too: any item that has a kind = 'pack' row. Each has its own shipping size (ounces and
+// inches, rounded up), because a box on a pack's two-ounce label is postage out of his pocket. First match wins.
+const BOXES = [
+    [/ultra.?premium/i, { size: "Wolf Den ultra premium box", oz: 96, dims: [18, 14, 7] }],
+    [/booster bundle/i, { size: "Wolf Den booster bundle", oz: 12, dims: [8, 6, 4] }],
+    [/collection|box/i, { size: "Wolf Den collection box", oz: 32, dims: [15, 11, 4] }],
+];
+const boxOf = (name) => BOXES.find(([rx]) => rx.test(name))?.[1];
+const IS_PACK = `(EXISTS (SELECT 1 FROM whatnot_card k WHERE k.variation_id = f.variation_id AND k.kind = 'pack') OR ((f.category_names ~* 'pokemon booster packs' OR (f.category_names ~* 'pokemon sealed' AND f.name ~* 'booster pack'))
     AND f.name !~* 'blister|triple pack|bundle|box'))`;
 
 export function packTitle(name) {
@@ -65,8 +67,8 @@ export async function listPacks() {
     }));
 }
 
-async function shippingProfile(variationId) {
-    const box = BOXES[variationId], name = box?.size || PROFILE_NAME, [length, width, height] = box?.dims || [7, 5, 1];
+async function shippingProfile(title) {
+    const box = boxOf(title), name = box?.size || PROFILE_NAME, [length, width, height] = box?.dims || [7, 5, 1];
     const { data } = await whatnot("/shipping/dimension_profiles?limit=50");
     const mine = (data || []).find((p) => p.name?.startsWith(name) && p.active !== false);
     // An opened pack in sleeves and a mailer is over an ounce.
@@ -115,9 +117,9 @@ export async function publishPack({ variationId, count, price, seen, showId }) {
         const productId = card.whatnot_product_id || (await whatnot("/products", {
             method: "POST",
             body: {
-                title: card.name, description: BOXES[variationId] ? "One factory-sealed box." : "One factory-sealed booster pack, opened live on stream. You get every card in it.",
+                title: card.name, description: boxOf(card.name) ? "Factory-sealed." : "One factory-sealed booster pack, opened live on stream. You get every card in it.",
                 external_id: `wolfden-${card.id}`, category: { id: "2" }, attributes: [], media: [{ url: photo, alt: card.name }],
-                dimension_profile: await shippingProfile(variationId),
+                dimension_profile: await shippingProfile(card.name),
             },
         })).id;
         await patch(card.id, "whatnot_product_id = $2", [productId]);
@@ -177,7 +179,7 @@ export async function putBackPack(id) {
 /**
  * Every pack in stock into the show named in whatnot_sync.packs_for, at Square's count and store price. Asked for once:
  * the request is cleared when the show is found, and stays while it isn't there yet. packs_for is the show's name, or
- * {"show": name, "only": {variationId: dollars}} for just those, at those prices.
+ * {"show": name, "only": {variationId: {price, count}}} for just those; count is what he counted, or left out for Square's.
  */
 export async function listAllAsked() {
     const asked = (await db.queryOne(`SELECT packs_for FROM whatnot_sync WHERE id = 1`))?.packs_for;
@@ -188,8 +190,8 @@ export async function listAllAsked() {
     const note = (r) => db.query(`UPDATE whatnot_sync SET packs_result = $1::jsonb WHERE id = 1`, [JSON.stringify({ at: new Date(), ...r })]);
     if (!show) { await note({ waiting: true, shows: shows.map((s) => s.title) }); return null; }
     if (!(await db.queryOne(`UPDATE whatnot_sync SET packs_for = NULL WHERE id = 1 AND packs_for = $1 RETURNING id`, [asked]))) return null;
-    const todo = (await listPacks()).filter((p) => p.status === "ready" && !p.consigned && p.count > 0 && (only ? only[p.variationId] : !BOXES[p.variationId]))
-        .map((p) => (only ? { ...p, price: only[p.variationId] } : p));
+    const todo = (await listPacks()).filter((p) => p.status === "ready" && !p.consigned && p.count > 0 && (only ? only[p.variationId] : !boxOf(p.name)))
+        .map((p) => (only ? { ...p, count: p.count, ...only[p.variationId] } : p));
     const done = [];
     const one = async (p) => {
         const r = await publishPack({ variationId: p.variationId, count: p.count, price: p.price, seen: p.square, showId: show.id }).catch((e) => ({ ok: false, error: e.message }));
