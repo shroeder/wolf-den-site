@@ -177,6 +177,25 @@ export async function putBackPack(id) {
     return { ok: true, left, sold: card.quantity - left - cancelled, cancelled };
 }
 
+/** New prices on what's already in the show: packs_for = {"prices": {variationId: dollars}}. Touches the price and nothing else. */
+async function repriceAsked(asked) {
+    if (!(await db.queryOne(`UPDATE whatnot_sync SET packs_for = NULL WHERE id = 1 AND packs_for = $1 RETURNING id`, [asked]))) return null;
+    const priced = await Promise.all(Object.entries(JSON.parse(asked).prices).map(async ([v, dollars]) => {
+        const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE variation_id = $1 AND kind = 'pack' AND status = 'live'`, [v]);
+        if (!card) return { v, ok: false, error: "Not in a show" };
+        if (!(Number.isInteger(dollars) && dollars >= 1)) return { v, name: card.name, ok: false, error: "Not a price" };
+        try {
+            const path = `/products/${card.whatnot_product_id}/variants`;
+            await whatnot(path, { method: "PATCH", body: { variants: [{ id: card.whatnot_variant_id, external_id: v, price: { amount: `${dollars}.00`, currency: "USD" } }] } });
+            await patch(card.id, "start_price = $2", [dollars]);
+            const now = (await whatnot(path)).data?.find((x) => x.id === card.whatnot_variant_id)?.price?.amount;
+            return { v, name: card.name, ok: Number(now) === dollars, was: card.start_price, now };
+        } catch (e) { return { v, name: card.name, ok: false, error: e.message }; }
+    }));
+    await db.query(`UPDATE whatnot_sync SET packs_result = $1::jsonb WHERE id = 1`, [JSON.stringify({ at: new Date(), priced })]);
+    return { priced: priced.filter((p) => p.ok).length, of: priced.length };
+}
+
 /**
  * Every pack in stock into the show named in whatnot_sync.packs_for, at Square's count and store price. Asked for once:
  * the request is cleared when the show is found, and stays while it isn't there yet. packs_for is the show's name, or
@@ -185,6 +204,7 @@ export async function putBackPack(id) {
 export async function listAllAsked() {
     const asked = (await db.queryOne(`SELECT packs_for FROM whatnot_sync WHERE id = 1`))?.packs_for;
     if (!asked) return null;
+    if (asked.startsWith('{"prices"')) return repriceAsked(asked);
     const { show: wanted, only } = asked.startsWith("{") ? JSON.parse(asked) : { show: asked };
     const shows = await upcomingShows();
     const show = shows.find((s) => s.title.toLowerCase().includes(wanted.toLowerCase()));
