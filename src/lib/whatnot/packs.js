@@ -23,6 +23,7 @@ const photoOf = (p) => p.image_url || PHOTO.find(([rx]) => rx.test(p.name))?.[1]
 // inches, rounded up), because a box on a pack's two-ounce label is postage out of his pocket. First match wins.
 const BOXES = [
     [/ultra.?premium/i, { size: "Wolf Den ultra premium box", oz: 96, dims: [18, 14, 7] }],
+    [/\btin\b/i, { size: "Wolf Den tin", oz: 24, dims: [10, 8, 5] }],
     [/booster bundle/i, { size: "Wolf Den booster bundle", oz: 12, dims: [8, 6, 4] }],
     [/collection|box/i, { size: "Wolf Den collection box", oz: 32, dims: [15, 11, 4] }],
 ];
