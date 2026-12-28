@@ -1,7 +1,6 @@
 import "server-only";
 
 import { squareFetch } from "@/lib/consignment/square";
-import { giveaways } from "@/lib/whatnot/ledger.js";
 import { ZONE, startOfDayMillis } from "@/lib/admin-app/chicago-day.js";
 
 // ── WHAT THE SHOP OWES THE STATE EACH MONTH ─────────────────────────────────────────────────────────────────
@@ -141,8 +140,8 @@ export async function salesTaxMonths({ months = 4 } = {}) {
         if (m) addOrder(m, o);
     }
 
-    // USE TAX ON WHATNOT GIVEAWAYS. No buyer paid tax on a prize, so the shop owes it on what the prize cost, at the shop's own rate.
-    const prizes = await giveaways();
+    // NO USE TAX ON WHATNOT GIVEAWAYS. Luke, 2026-12-28: treat every prize as tax already paid when it was bought.
+    // (Minnesota wants it only on stock bought tax-free for resale.) The prize's cost is in reports-v2.
     const toDollars = (c) => Math.round(c) / 100;
     const list = [...byMonth.values()].reverse().map((m) => {
         // Square keeps an inclusive and an exclusive tax at the same rate ("Sales Tax", "sales tax exclusive"):
@@ -166,9 +165,6 @@ export async function salesTaxMonths({ months = 4 } = {}) {
         }
         const taxCollected = taxes.reduce((a, t) => a + t.amount, 0);
         const yourSales = m.totalSales - m.tcgplayerSales;
-        const given = prizes.filter((p) => monthKey(p.at) === m.month);
-        const givenCost = given.reduce((a, p) => a + (p.cost || 0), 0);
-        const shopRate = Math.max(0, ...taxes.length ? [...byRate.values()].map((t) => t.percentage || 0) : [0]);
         return {
             month: m.month,
             partial: m.month === thisMonth.slice(0, 7),
@@ -181,9 +177,6 @@ export async function salesTaxMonths({ months = 4 } = {}) {
             taxableSales: toDollars(m.taxableSales),
             nontaxableSales: toDollars(m.nontaxableSales),
             taxes,
-            giveawayCost: toDollars(givenCost),
-            giveawayUseTax: toDollars(givenCost * shopRate / 100),
-            giveawaysWithoutCost: given.filter((p) => p.cost == null).length,
             owed: Math.round(taxCollected * 100) / 100,
             // Tax collected over taxable sales: should sit at the shop's combined rate. Off it = a wrong rate.
             effectiveRate: m.taxableSales > 0 ? Math.round((taxCollected * 100 / m.taxableSales) * 100000) / 1000 : null,

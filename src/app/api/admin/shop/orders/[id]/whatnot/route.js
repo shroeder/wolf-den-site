@@ -15,7 +15,7 @@ export const maxDuration = 90;
 //   POST { action: "label" }                              → fresh links to print: { status, labelUrl, slipUrl, note }
 //   POST { action: "makeLabel" }                          → Whatnot makes (and charges for) the postage
 //   POST { action: "cancelOrder", orderId, reason }       → Whatnot refunds the buyer for one card
-//   POST { action: "giveawayCost", orderId, cents }       → what a prize cost, for use tax
+//   POST { action: "giveawayCost", orderId, cents }       → what a prize cost, for the profit report
 export async function POST(request, { params }) {
     return withRequestLogging(request, "POST /api/admin/shop/orders/[id]/whatnot", async ({ logger, internalError }) => {
         const authError = await requireAdminAccess(request, "marketplace.manage", logger);

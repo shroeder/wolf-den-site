@@ -112,7 +112,7 @@ export async function realFeesInPayments(responseBody) {
 }
 
 // ── GIVEAWAYS ────────────────────────────────────────────────────────────────────────────────────────────────
-// Nobody pays sales tax on a prize, so the shop owes use tax on what it cost. The cost is the one the FIFO books recorded when
+// What each prize cost, for the profit report (reports-v2). The cost is the one the FIFO books recorded when
 // the copy left Square's count, else the item's recorded cost, else what somebody typed in.
 export async function giveaways() {
     return db.query(
