@@ -33,7 +33,9 @@ const t = (e) => `${e?.description || ""} ${e?.notes || ""}`.toLowerCase();
 // remittance as a cost overstated the year by $3,581.07.
 const PRE_RULES = [
     // The bank has named the same payee four ways ("Revenue Minnesota Department" since November 2026).
-    { re: /dept of reven|department of revenue|revenue minnesota|mn rev pay|sales tax|^tax payment \(/, bucket: "Sales tax remitted", cost: false,
+    // "Minnesota Department of Labor & Industry" is Plaid's wrong guess at one of them: the bank's own text on that
+    // debit (2026-10-14, $1,141) reads "MN DEPT OF REVEN MN REV PAY". Workers comp here is a private policy.
+    { re: /dept of reven|department of revenue|revenue minnesota|mn rev pay|sales tax|^tax payment \(|minnesota department of labor/, bucket: "Sales tax remitted", cost: false,
       why: "collected from customers and passed through — never the shop's money" },
     // Both of these carry category "Taxes" too, and both are REAL costs — but a screen that wants to show
     // "payroll tax" and "workers comp" as their own lines gets $0.00 for each if the category wins, because

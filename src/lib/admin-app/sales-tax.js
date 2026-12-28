@@ -131,7 +131,7 @@ async function paidByMonth() {
                    to_char(to_timestamp(date_ms / 1000.0) AT TIME ZONE '${ZONE}', 'Mon FMDD') AS on_day, ABS(amount)::float AS paid
               FROM ledger_entry
              WHERE amount < -1 AND category = 'Taxes'
-               AND description ~* '(revenue minnesota|mn dept of reven|mn rev pay|minnesota.*revenue|mn department of revenue|^(sales )?tax payment)') p
+               AND description ~* '(revenue minnesota|mn dept of reven|mn rev pay|minnesota.*revenue|mn department of revenue|minnesota department of labor|^(sales )?tax payment)') p
           ORDER BY m, paid DESC`
     ).catch(() => []);
     return new Map(rows.map((p) => [p.m, { amount: Number(p.paid), on: p.on_day }]));
