@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { withRequestLogging } from "@/lib/server-logger";
 import { connected } from "@/lib/whatnot/client.js";
+import { listAllAsked } from "@/lib/whatnot/packs.js";
 import { runSync } from "@/lib/whatnot/sync.js";
 
 export const runtime = "nodejs";
@@ -16,7 +17,8 @@ export async function GET(request) {
         }
         if (!connected()) return NextResponse.json({ skipped: "no key" });
         try {
-            return NextResponse.json({ success: true, ...(await runSync()) });
+            const packs = await listAllAsked().catch((e) => ({ error: e.message }));
+            return NextResponse.json({ success: true, packs, ...(await runSync()) });
         } catch (error) {
             return internalError(error, { event: "whatnot.sync.failure" });
         }

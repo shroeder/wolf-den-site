@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getInventoryCounts } from "@/lib/consignment/square";
 import { db } from "@/lib/db";
 import { setCounts } from "@/lib/tcgplayer/listing.js";
-import { leaveShow } from "@/lib/whatnot/cards.js";
+import { leaveShow, upcomingShows } from "@/lib/whatnot/cards.js";
 import { connected, whatnot, WhatnotError } from "@/lib/whatnot/client.js";
 
 // ── PACK RIPS ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -165,4 +165,30 @@ export async function putBackPack(id) {
         `UPDATE whatnot_card SET status = 'ready', show_id = NULL, updated_at = NOW() WHERE id = $1 AND status = 'live' RETURNING id`, [id]);
     if (claimed && card.stock_out) await giveBack(card, left);
     return { ok: true, left, sold: card.quantity - left - cancelled, cancelled };
+}
+
+/**
+ * Every pack in stock into the show named in whatnot_sync.packs_for, at Square's count and store price. Asked for once:
+ * the request is cleared when the show is found, and stays while it isn't there yet.
+ */
+export async function listAllAsked() {
+    const asked = (await db.queryOne(`SELECT packs_for FROM whatnot_sync WHERE id = 1`))?.packs_for;
+    if (!asked) return null;
+    const shows = await upcomingShows();
+    const show = shows.find((s) => s.title.toLowerCase().includes(asked.toLowerCase()));
+    const note = (r) => db.query(`UPDATE whatnot_sync SET packs_result = $1::jsonb WHERE id = 1`, [JSON.stringify({ at: new Date(), ...r })]);
+    if (!show) { await note({ waiting: true, shows: shows.map((s) => s.title) }); return null; }
+    if (!(await db.queryOne(`UPDATE whatnot_sync SET packs_for = NULL WHERE id = 1 AND packs_for = $1 RETURNING id`, [asked]))) return null;
+    const todo = (await listPacks()).filter((p) => p.status === "ready" && !p.consigned && p.count > 0);
+    const done = [];
+    const one = async (p) => {
+        const r = await publishPack({ variationId: p.variationId, count: p.count, price: p.price, seen: p.square, showId: show.id }).catch((e) => ({ ok: false, error: e.message }));
+        done.push({ name: p.name, count: p.count, price: p.price, ...r });
+        await note({ show: show.title, showId: show.id, of: todo.length, done });
+    };
+    // The first alone: it makes the shipping size the rest reuse.
+    if (todo.length) await one(todo[0]);
+    const rest = todo.slice(1);
+    await Promise.all([0, 1, 2, 3].map(async () => { while (rest.length) await one(rest.shift()); }));
+    return { show: show.title, up: done.filter((d) => d.ok).length, of: todo.length };
 }
