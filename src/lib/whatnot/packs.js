@@ -192,3 +192,34 @@ export async function listAllAsked() {
     await Promise.all([0, 1, 2, 3].map(async () => { while (rest.length) await one(rest.shift()); }));
     return { show: show.title, up: done.filter((d) => d.ok).length, of: todo.length };
 }
+
+/** Off Whatnot for good, listing and all. `keep` puts what's left back in Square; otherwise there were none, and it stays at zero. */
+async function dropPack(variationId, keep) {
+    const card = await db.queryOne(`SELECT * FROM whatnot_card WHERE variation_id = $1 AND kind = 'pack'`, [variationId]);
+    if (!card) return { ok: false, error: "Not on Whatnot" };
+    if (card.status === "live") await leaveShow(card);
+    const taken = await takenFrom(card);
+    const bought = Object.entries(taken).reduce((a, [s, n]) => a + (s === "failed" || s === "cancelled" ? 0 : n), 0);
+    // An order needs its listing to be found again, so one that sold only leaves the show.
+    if (card.whatnot_product_id && !Object.keys(taken).length) {
+        await whatnot(`/products/${card.whatnot_product_id}`, { method: "DELETE" }).catch((e) => { if (e.status !== 404) throw e; });
+        await patch(card.id, "whatnot_product_id = NULL, whatnot_variant_id = NULL");
+    }
+    if (card.stock_out && keep) await giveBack(card, Math.max(0, card.quantity - bought));
+    await patch(card.id, "status = 'ready', show_id = NULL, stock_out = FALSE");
+    if (!keep) await db.query(`UPDATE inventory_feed SET quantity = 0, in_stock = FALSE, updated_at = NOW() WHERE variation_id = $1`, [variationId]);
+    return { ok: true, bought };
+}
+
+/** The packs named in whatnot_sync.packs_drop. One that fails stays asked for, and is tried again next time. */
+export async function dropAllAsked() {
+    const asked = (await db.queryOne(`SELECT packs_drop FROM whatnot_sync WHERE id = 1`))?.packs_drop;
+    if (!asked || !Object.keys(asked).length) return null;
+    const out = {};
+    await Promise.all(Object.entries(asked).map(async ([v, keep]) => {
+        out[v] = await dropPack(v, keep).catch((e) => ({ ok: false, error: e.message }));
+        if (out[v].ok) await db.query(`UPDATE whatnot_sync SET packs_drop = packs_drop - $1::text WHERE id = 1`, [v]);
+    }));
+    await db.query(`UPDATE whatnot_sync SET packs_result = $1::jsonb WHERE id = 1`, [JSON.stringify({ at: new Date(), dropped: out })]);
+    return out;
+}

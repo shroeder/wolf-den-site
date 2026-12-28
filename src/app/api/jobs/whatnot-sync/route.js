@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { withRequestLogging } from "@/lib/server-logger";
 import { connected } from "@/lib/whatnot/client.js";
-import { listAllAsked } from "@/lib/whatnot/packs.js";
+import { dropAllAsked, listAllAsked } from "@/lib/whatnot/packs.js";
 import { runSync } from "@/lib/whatnot/sync.js";
 
 export const runtime = "nodejs";
@@ -17,8 +17,9 @@ export async function GET(request) {
         }
         if (!connected()) return NextResponse.json({ skipped: "no key" });
         try {
+            const dropped = await dropAllAsked().catch((e) => ({ error: e.message }));
             const packs = await listAllAsked().catch((e) => ({ error: e.message }));
-            return NextResponse.json({ success: true, packs, ...(await runSync()) });
+            return NextResponse.json({ success: true, dropped, packs, ...(await runSync()) });
         } catch (error) {
             return internalError(error, { event: "whatnot.sync.failure" });
         }
