@@ -99,7 +99,7 @@ export async function stockAtCost() {
         out.items += 1; out.units += n; out.cost += n * each; out.retail += n * (Number(item.catalogUnitPrice) || 0);
         if (!each) out.noCostItems += 1;
         if (isGuess) { out.guessedItems += 1; out.guessedCost += n * each; }
-        out.lines.push([id, n, Math.round(each * 100), isGuess ? 1 : 0]);
+        out.lines.push([id, n, Math.round(each * 100), isGuess ? 1 : 0, item.name]);
     }
     return out;
 }
@@ -177,11 +177,13 @@ async function fetchVariationCatalogData(variationIds, imageIdByItemId = new Map
         const objects = [...(json.objects || []), ...(json.related_objects || [])];
 
         const categoryByItemId = new Map();
+        const nameByItemId = new Map();
         for (const o of objects) {
             if (String(o.type).toUpperCase() !== "ITEM") continue;
             const id = String(o.id || "").trim();
             const cat = extractItemCategoryId(o.item_data);
             if (id && cat) categoryByItemId.set(id, cat);
+            if (id && o.item_data?.name) nameByItemId.set(id, o.item_data.name);
             // The item's picture, captured in the pass that is already running. The ITEM objects are here
             // either way, so the report's images cost no extra Square call at this stage — only the second
             // hop below, which resolves the image ids to URLs.
@@ -198,6 +200,7 @@ async function fetchVariationCatalogData(variationIds, imageIdByItemId = new Map
                 itemId,
                 catalogUnitPrice: cents(vd?.price_money) ?? 0,
                 squareCategoryId: extractItemCategoryId(o.item_data) || categoryByItemId.get(itemId) || "",
+                name: [nameByItemId.get(itemId), vd?.name].filter((n) => n && n !== "Regular").join(" · "),
                 raw: o,
             });
         }

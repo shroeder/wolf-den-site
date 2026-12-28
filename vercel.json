@@ -154,7 +154,7 @@
         },
         {
             "path": "/api/jobs/tax-year-snapshot",
-            "schedule": "50 5 * * *"
+            "schedule": "50 5,6 * * *"
         },
         {
             "path": "/api/jobs/ledger-report-bundle",

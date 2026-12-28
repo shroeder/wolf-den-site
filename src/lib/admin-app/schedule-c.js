@@ -89,12 +89,26 @@ async function squareSales(year) {
     };
 }
 
+/** Did last year's December 31 count get missed? Only January 1 can stand in for it: the shelf hasn't moved yet. */
+export function missedLastCount(today, countedOn) {
+    return today.slice(5) === "01-01" && (countedOn || "") < `${Number(today.slice(0, 4)) - 1}-12-31`;
+}
+
+/** The nights that keep a full copy: the last days of the year, then once more when January's stragglers are in. */
+export function copyYearFor(today) {
+    const [y, md] = [Number(today.slice(0, 4)), today.slice(5)];
+    if (md >= "12-28") return y;
+    return md === "01-01" || md === "01-31" || md === "04-15" ? y - 1 : null;
+}
+
 /**
- * The nightly record, 11:50 PM in the winter. Overwrites the year's row each night, so after New Year's Eve it holds the
- * December 31 shelf for good. January also refreshes last year's SALES (late refunds, Whatnot's real fees), never its stock.
+ * The nightly record, 11:50 PM in the winter and again an hour later. Overwrites the year's row each time, so after New Year's
+ * Eve it holds the December 31 shelf for good. January also refreshes last year's SALES (late refunds, Whatnot's real fees),
+ * and touches its stock only when the December 31 run failed.
  */
 export async function takeTaxYearSnapshot() {
-    const year = Number(dayKey(Date.now()).slice(0, 4));
+    const today = dayKey(Date.now());
+    const year = Number(today.slice(0, 4));
     const [sales, stock] = await Promise.all([squareSales(year), stockAtCost()]);
     if (!stock.items) throw new Error("Square returned no stock; keeping the last count");
     await db.query(
@@ -102,11 +116,33 @@ export async function takeTaxYearSnapshot() {
          ON CONFLICT (year) DO UPDATE SET sales = EXCLUDED.sales, stock = EXCLUDED.stock, stock_at = NOW(), updated_at = NOW()`,
         [year, JSON.stringify(sales), JSON.stringify(stock)]
     );
-    if (dayKey(Date.now()).slice(5, 7) === "01") {
+    if (today.slice(5, 7) === "01") {
         const last = await squareSales(year - 1);
         await db.query("UPDATE tax_year SET sales = $2::jsonb, updated_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(last)]);
+        const row = await db.queryOne("SELECT stock_at FROM tax_year WHERE year = $1", [year - 1]);
+        if (row && missedLastCount(today, row.stock_at ? dayKey(new Date(row.stock_at).getTime()) : null)) {
+            await db.query("UPDATE tax_year SET stock = $2::jsonb, stock_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(stock)]);
+        }
     }
-    return { year, stockCost: r2(stock.cost), items: stock.items, sales: sales.net };
+    const copied = copyYearFor(today);
+    if (copied) await keepCopy(copied, today);
+    return { year, stockCost: r2(stock.cost), items: stock.items, sales: sales.net, copied };
+}
+
+/** Everything the form was built from, on this date. The same night's second run replaces the first; no other day is touched. */
+async function keepCopy(year, today) {
+    const [form, entries, trades, saved] = await Promise.all([
+        scheduleC({ year }),
+        listEntries({ limit: 100000 }),
+        db.query(`SELECT * FROM trade WHERE to_char(traded_at AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(year)]),
+        db.queryOne("SELECT sales, stock, stock_at, answers FROM tax_year WHERE year = $1", [year]),
+    ]);
+    const data = { form, entries: entries.filter((e) => dayKey(e.date).startsWith(`${year}-`)), trades, saved };
+    await db.query(
+        `INSERT INTO tax_year_copy (year, taken_on, data) VALUES ($1, $2::date, $3::jsonb)
+         ON CONFLICT (year, taken_on) DO UPDATE SET data = EXCLUDED.data, taken_at = NOW()`,
+        [year, today, JSON.stringify(data)]
+    );
 }
 
 export async function saveAnswer({ year, key, value }) {
