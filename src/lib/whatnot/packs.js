@@ -22,6 +22,7 @@ const photoOf = (p) => p.image_url || PHOTO.find(([rx]) => rx.test(p.name))?.[1]
 // Sealed boxes he sells in the show too: any item that has a kind = 'pack' row. Each has its own shipping size (ounces and
 // inches, rounded up), because a box on a pack's two-ounce label is postage out of his pocket. First match wins.
 const BOXES = [
+    [/\b\d+\/\d+\b/, { size: "Wolf Den single card", oz: 1, dims: [7, 5, 1], about: "Single card. You get the exact card shown on stream." }],
     [/ultra.?premium/i, { size: "Wolf Den ultra premium box", oz: 96, dims: [18, 14, 7] }],
     [/\btin\b/i, { size: "Wolf Den tin", oz: 24, dims: [10, 8, 5] }],
     [/booster bundle/i, { size: "Wolf Den booster bundle", oz: 12, dims: [8, 6, 4] }],
@@ -119,7 +120,7 @@ export async function publishPack({ variationId, count, price, seen, showId }) {
         const productId = card.whatnot_product_id || (await whatnot("/products", {
             method: "POST",
             body: {
-                title: card.name, description: boxOf(card.name) ? "Factory-sealed." : "One factory-sealed booster pack, opened live on stream. You get every card in it.",
+                title: card.name, description: boxOf(card.name) ? boxOf(card.name).about || "Factory-sealed." : "One factory-sealed booster pack, opened live on stream. You get every card in it.",
                 external_id: `wolfden-${card.id}`, category: { id: "2" }, attributes: [], media: [{ url: photo, alt: card.name }],
                 dimension_profile: await shippingProfile(card.name),
             },
