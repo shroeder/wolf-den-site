@@ -89,9 +89,17 @@ async function squareSales(year) {
     };
 }
 
-/** Did last year's December 31 count get missed? Only January 1 can stand in for it: the shelf hasn't moved yet. */
-export function missedLastCount(today, countedOn) {
-    return today.slice(5) === "01-01" && (countedOn || "") < `${Number(today.slice(0, 4)) - 1}-12-31`;
+/**
+ * Was the shelf counted AFTER closing on December 31? ⚠️ The date alone is not enough: the backup run at 12:50 AM is dated
+ * December 31 too, a whole day of sales too early. From 8 PM on is the closing count.
+ */
+export function countedAtClose(stockAt, year) {
+    return !!stockAt && new Date(stockAt).getTime() >= startOfDayMillis(`${year + 1}-01-01`) - 4 * 3600e3;
+}
+
+/** Did last year's closing count get missed? Only January 1 can stand in for it: the shelf hasn't moved yet. */
+export function missedLastCount(today, stockAt) {
+    return today.slice(5) === "01-01" && !countedAtClose(stockAt, Number(today.slice(0, 4)) - 1);
 }
 
 /** The nights that keep a full copy: the last days of the year, then once more when January's stragglers are in. */
@@ -120,7 +128,7 @@ export async function takeTaxYearSnapshot() {
         const last = await squareSales(year - 1);
         await db.query("UPDATE tax_year SET sales = $2::jsonb, updated_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(last)]);
         const row = await db.queryOne("SELECT stock_at FROM tax_year WHERE year = $1", [year - 1]);
-        if (row && missedLastCount(today, row.stock_at ? dayKey(new Date(row.stock_at).getTime()) : null)) {
+        if (row && missedLastCount(today, row.stock_at)) {
             await db.query("UPDATE tax_year SET stock = $2::jsonb, stock_at = NOW() WHERE year = $1", [year - 1, JSON.stringify(stock)]);
         }
     }
@@ -156,10 +164,53 @@ export async function saveAnswer({ year, key, value }) {
     );
 }
 
+// What the profit adds to the owner's own tax bill, as a range. Brackets only, and no personal income in here: it assumes one
+// owner whose other income already puts the next dollar in these brackets. A new year needs its own row.
+const TAX_ON_TOP = { 2026: { federal: [0.22, 0.24], state: [0.068, 0.0785] } };
+
+export function taxOnTop(net, year) {
+    const t = TAX_ON_TOP[year];
+    if (!t || net === null) return null;
+    if (net <= 0) return { low: 0, high: 0, rows: [], note: "The shop lost money so far, so it adds no tax. A loss can lower the tax on your main job." };
+    const base = net * 0.9235;
+    const self = base < 400 ? 0 : base * 0.153;
+    const income = net - self / 2;
+    const near = (n) => Math.round(n / 50) * 50;
+    const fed = t.federal.map((r) => income * 0.8 * r); // 20% of a small business's profit is left out of federal income tax
+    const state = t.state.map((r) => income * r);
+    return {
+        low: near(self + fed[0] + state[0]), high: near(self + fed[1] + state[1]),
+        rows: [
+            { label: "Social Security and Medicare", low: near(self), high: near(self) },
+            { label: "Federal income tax", low: near(fed[0]), high: near(fed[1]) },
+            { label: "Minnesota income tax", low: near(state[0]), high: near(state[1]) },
+        ],
+        note: "A rough guess, on top of the tax on your main job. It assumes you're the only owner and are in the 22% or 24% federal bracket.",
+    };
+}
+
+/** What's left for Luke to do, in the order it matters. The shelf jobs go away once December 31 has passed. */
+function toDo({ y, today, said, unnamedTotal }) {
+    const list = [];
+    if (today <= `${y}-12-31`) list.push(
+        { text: "Fix the stock counts in Square by 11:50 PM on December 31", help: "The app saves whatever Square says. Start with the expensive sealed boxes.", done: false },
+        { text: "Enter anything you bought this year that isn't in the books", help: "Especially cash and Venmo buys.", done: false },
+        { text: "Take a few photos of your shelves on December 31", help: "Good backup if anyone ever asks.", done: false },
+    );
+    list.push(
+        { text: "Wages and payroll taxes", help: "From Square Payroll's yearly report, in January. Type them in below.", done: said("wages") !== null && said("payrollTaxes") !== null },
+        { text: "Business miles", help: "Type them in below.", done: said("milesFirstHalf") !== null || said("milesSecondHalf") !== null },
+        { text: "Your own cards you put on the shelf", help: "What you paid for them. Type 0 below if there were none.", done: said("ownCards") !== null },
+        { text: "Stock you kept for yourself", help: "What it cost. Type 0 below if there was none.", done: said("takenHome") !== null },
+        { text: "Mystery payments", help: unnamedTotal ? `${usd(unnamedTotal)} left the bank with no reason. They're listed below.` : "All explained.", done: !unnamedTotal },
+    );
+    return list;
+}
+
 export async function scheduleC({ year } = {}) {
     const today = dayKey(Date.now());
     const y = Number(year) || (today.slice(5, 7) <= "10" ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4)));
-    const [entries, rows, trades] = await Promise.all([
+    const [entries, rows, trades, copies] = await Promise.all([
         listEntries({ limit: 100000 }),
         // Not the line-by-line stock list: the screen never needs it.
         db.query("SELECT sales, stock - 'lines' AS stock, stock_at, answers FROM tax_year WHERE year = $1", [y]),
@@ -169,6 +220,7 @@ export async function scheduleC({ year } = {}) {
                     COALESCE(SUM(gift_card_total), 0)::float AS gift_cards,
                     COALESCE(SUM(credit_total), 0)::float AS swapped
                FROM trade WHERE source <> 'vault_buyback' AND to_char(traded_at AT TIME ZONE '${ZONE}', 'YYYY') = $1`, [String(y)]),
+        db.query("SELECT taken_on::text AS day FROM tax_year_copy WHERE year = $1 ORDER BY taken_on DESC LIMIT 1", [y]),
     ]);
     const row = rows[0] || {};
     const sales = row.sales || null;
@@ -219,7 +271,7 @@ export async function scheduleC({ year } = {}) {
     const car = miles && rate ? (said("milesFirstHalf") || 0) * rate.firstHalf + (said("milesSecondHalf") || 0) * rate.secondHalf : null;
     const payrollPaid = spent("Wages", "Payroll tax");
     const payrollSaid = said("wages") !== null && said("payrollTaxes") !== null;
-    const dec31 = row.stock_at && dayKey(new Date(row.stock_at).getTime()) >= `${y}-12-31`;
+    const dec31 = countedAtClose(row.stock_at, y);
 
     const L = (line, label, amount, status, note = null) => ({ line, label, amount: amount === null ? null : r2(amount), status, note });
     const other = [
@@ -246,8 +298,23 @@ export async function scheduleC({ year } = {}) {
     const totalExpenses = sum(expenses, (l) => l.amount);
     const net = income === null ? null : income - totalExpenses;
 
+    const unnamedTotal = r2(sum(unnamed, (u) => u.amount));
+    const countedOn = row.stock_at ? dayKey(new Date(row.stock_at).getTime()) : null;
+    // The four numbers, in Luke's words. The official lines are in `sections`.
+    const simple = {
+        rows: net === null ? [] : [
+            { label: "What you sold, after refunds", amount: r2(sales.net + swapped) },
+            { label: "What that stuff cost you", amount: r2(-cogs) },
+            { label: "Bills for running the shop", amount: r2(-totalExpenses) },
+        ],
+        tax: taxOnTop(net, y),
+        todo: toDo({ y, today, said, unnamedTotal }),
+        saved: { copyOn: copies[0]?.day || null, countedOn, final: !!dec31, stockCost: stock ? r2(stock.cost) : null, units: stock?.units ?? null },
+    };
+
     return {
         year: y,
+        simple,
         squareAsOf: row.stock_at || null,
         net: net === null ? null : r2(net),
         sections: [
@@ -274,7 +341,7 @@ export async function scheduleC({ year } = {}) {
             { line: "I", label: "Paid anyone $2,000 or more who isn't an employee", value: "If yes, they need a 1099-NEC" },
         ],
         questions: ANSWERS.map((a) => ({ ...a, value: said(a.key) })),
-        unnamed: { total: r2(sum(unnamed, (u) => u.amount)), rows: unnamed },
+        unnamed: { total: unnamedTotal, rows: unnamed },
         doubles: { total: r2(sum(doubles, (d) => d.amount)), rows: doubles },
         facts: { swapped: r2(swapped), salesTax: sales?.salesTax ?? null, payrollPaid: r2(payrollPaid) },
     };
