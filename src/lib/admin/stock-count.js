@@ -20,6 +20,7 @@ const logger = createServerLogger({ source: "api", subsystem: "stock-count" });
 
 const ZONE = "America/Chicago";
 const SETTING_STATE = "stock_count_reminder_state";
+const SETTING_FINISHED = "stock_count_finished_round";
 const dayKey = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 // Pre-orders haven't arrived and event seats aren't things. Same two that stockAtCost leaves out.
@@ -134,7 +135,26 @@ export async function saveCount({ variationId, count, shown, by = null }) {
             SET status = EXCLUDED.status, quantity = EXCLUDED.quantity, verified_by = EXCLUDED.verified_by, verified_at = NOW()`,
         [id, round, n > 0 ? "present" : "missing", n, live, item.name, Math.round(Number(item.price || 0) * 100), by]);
     if (live !== n) logger.info("stock_count.corrected", { variationId: id, from: live, to: n });
+    if (countRound().yearEnd) await tellFinished().catch((error) => logger.warn("finished alert failed", { message: error?.message }));
     return { ok: true, square: n, counted: n };
+}
+
+/** The year-end count is done: tell Luke, once a year, with what it found. Runs on every save, so it lands on the last one. */
+async function tellFinished({ list = null, dryRun = false } = {}) {
+    const l = list || await countChecklist();
+    if (l.left || !l.items || (await getSetting(SETTING_FINISHED, null)) === l.round) return null;
+    const found = await db.queryOne(
+        `SELECT COUNT(*) FILTER (WHERE quantity < expected)::int AS short, COUNT(*) FILTER (WHERE quantity > expected)::int AS extra
+           FROM mkt_stock_audit WHERE round = $1`, [l.round]);
+    const alert = {
+        title: "Stock count finished",
+        body: `All ${l.items} items are counted. ${found.short} came up short and ${found.extra} had more than Square thought. Ask Claude to go over it with you.`,
+    };
+    if (!dryRun) {
+        await setSetting(SETTING_FINISHED, l.round);
+        await sendAdminPush({ ...alert, route: "stockAudit", sound: { kind: "reminder" }, data: { type: "stock_count", key: "finished" }, channels: ["full", "employee"] });
+    }
+    return alert;
 }
 
 /**
@@ -159,10 +179,8 @@ export async function runStockCountReminders({ dryRun = false, now = new Date(),
     const closing = win.open ? win.untilClose != null && win.untilClose <= 60 : !win.preOpen;
 
     if (!list.left) {
-        if (!state.finished) {
-            await push("finished", "Stock count finished", `All ${list.items} items are counted. The year-end number saves itself tonight.`, ["full", "employee"]);
-            state.finished = now.getTime();
-        }
+        const alert = await tellFinished({ list, dryRun });
+        if (alert) sent.push({ key: "finished", ...alert, channels: ["full", "employee"] });
     } else if (win.preOpen) {
         if (win.untilOpen <= 45 && !state.start) {
             await push("start", "Year-end stock count today", `${list.left} items to count before you leave tonight. Tap to start with ${list.next}.`, ["employee"]);
@@ -178,6 +196,11 @@ export async function runStockCountReminders({ dryRun = false, now = new Date(),
         if (closing && !state.owner) {
             await push("owner", "Stock count isn't finished", `${list.left} of ${list.items} items are still uncounted. It has to be in Square by 11:50 tonight.`, ["full"]);
             state.owner = now.getTime();
+        }
+        // He may go home with some left. Luke should hear that too, while there's still time to do something about it.
+        if (minute >= 22 * 60 && !state.ownerLate) {
+            await push("owner_late", "Stock count stopped short", `${list.done} of ${list.items} items were counted. The other ${list.left} keep Square's number. Ask Claude to go over it with you.`, ["full"]);
+            state.ownerLate = now.getTime();
         }
     }
     if (!dryRun && sent.length) await setSetting(SETTING_STATE, JSON.stringify(state));
