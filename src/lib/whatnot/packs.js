@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getInventoryCounts } from "@/lib/consignment/square";
 import { db } from "@/lib/db";
 import { setCounts } from "@/lib/tcgplayer/listing.js";
-import { leaveShow, upcomingShows } from "@/lib/whatnot/cards.js";
+import { leaveShow, upcomingShows, putBack } from "@/lib/whatnot/cards.js";
 import { connected, whatnot, WhatnotError } from "@/lib/whatnot/client.js";
 
 // ── PACK RIPS ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -252,7 +252,8 @@ export async function dropAllAsked() {
     if (!asked || !Object.keys(asked).length) return null;
     const out = {};
     await Promise.all(Object.entries(asked).map(async ([v, keep]) => {
-        out[v] = await dropPack(v, keep).catch((e) => ({ ok: false, error: e.message }));
+        const single = await db.queryOne(`SELECT id FROM whatnot_card WHERE variation_id = $1 AND kind = 'card' AND status = 'live'`, [v]);
+        out[v] = await (single ? putBack(single.id) : dropPack(v, keep)).catch((e) => ({ ok: false, error: e.message }));
         if (out[v].ok) await db.query(`UPDATE whatnot_sync SET packs_drop = packs_drop - $1::text WHERE id = 1`, [v]);
     }));
     await db.query(`UPDATE whatnot_sync SET packs_result = $1::jsonb WHERE id = 1`, [JSON.stringify({ at: new Date(), dropped: out })]);
