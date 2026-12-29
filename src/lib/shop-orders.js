@@ -439,7 +439,9 @@ export async function listShopOrders({ limit = 100, paymentStatus = "completed",
         filters.push(`fulfillment_status = $${params.length}`);
     }
     const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
-    params.push(Math.min(Number(limit) || 100, 500));
+    // The Archived tab asks for 200, which is under two weeks of orders. An envelope that came back in the mail after
+    // that was nowhere to be found (Luke and Eric, 2026-12-29), so the filed ones go back much further.
+    params.push(archived === true ? 1000 : Math.min(Number(limit) || 100, 500));
     return db.query(
         `SELECT * FROM shop_orders ${where} ORDER BY created_at DESC LIMIT $${params.length}`,
         params
