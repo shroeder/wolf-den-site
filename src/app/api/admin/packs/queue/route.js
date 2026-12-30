@@ -90,11 +90,27 @@ export async function POST(request) {
                     reason: "bag_not_found",
                 });
                 await db.query(`UPDATE mkt_pack_open SET outcome = 'refunded' WHERE id = $1`, [open.id]);
-                await db.query(
+                // 'on_order' too: refunding a card somebody had asked for left its order open, asking for a card
+                // that was both missing and paid back.
+                const gone = await db.query(
                     `UPDATE mkt_vault_card SET status = 'sold_back', sold_back_at = NOW()
-                     WHERE pack_open_id = $1 AND status = 'held'`,
+                     WHERE pack_open_id = $1 AND status IN ('held', 'on_order') RETURNING id, order_id`,
                     [open.id]
                 );
+                for (const g of gone.filter((x) => x.order_id)) {
+                    // Its line says refunded; the order is cancelled once no card on it is still to be handed over.
+                    await db.query(
+                        `UPDATE shop_orders o SET updated_at = NOW(),
+                                items_json = (SELECT jsonb_agg(CASE WHEN i.e->>'vaultCardId' = $2 THEN i.e || '{"outOfStock": true}'::jsonb ELSE i.e END ORDER BY i.k)
+                                                FROM jsonb_array_elements(o.items_json::jsonb) WITH ORDINALITY i(e, k)),
+                                cancellation_reason = CASE WHEN x.waiting OR x.handed THEN cancellation_reason ELSE 'Card not found, pack refunded as store credit' END,
+                                fulfillment_status = CASE WHEN x.waiting THEN fulfillment_status WHEN x.handed THEN 'picked_up' ELSE 'cancelled' END
+                           FROM (SELECT COALESCE(BOOL_OR(v.status = 'on_order'), FALSE) AS waiting, COALESCE(BOOL_OR(v.status = 'collected'), FALSE) AS handed
+                                   FROM mkt_vault_card v WHERE v.order_id = $1) x
+                          WHERE o.id = $1 AND o.vault_order AND o.fulfillment_status IN ('unfulfilled', 'ready')`,
+                        [g.order_id, String(g.id)]
+                    );
+                }
                 await db.query(
                     `INSERT INTO mkt_vault_event (buyer_id, pack_open_id, action, credit_delta_cents, meta)
                      VALUES ($1, $2, 'refunded', $3, $4)`,

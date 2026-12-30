@@ -98,9 +98,32 @@ export async function collectVaultCards({ buyerId = null, cardIds = null, packOp
         `UPDATE mkt_vault_card
          SET status = 'collected', collected_at = NOW(), collected_by = ${byArg}, updated_at = NOW()
          WHERE ${where.join(" AND ")} AND status IN ('held', 'on_order')
-         RETURNING id, buyer_id, card_name, current_value_cents`,
+         RETURNING id, buyer_id, card_name, current_value_cents, order_id, pack_open_id, mystery_card_id`,
         args
     );
+    // ── THE SHELF QUEUE AND SHOP ORDERS FINISH TOGETHER ──────────────────────────────────────────────────────
+    // A pickup sits in both lists, and closing one left the other open: a card already handed over still read as
+    // owed, one "can't find it" away from a refund (Luke, 2026-12-30: they should work "like all other normal
+    // orders"). A shipping order isn't finished here; it still needs its label.
+    if (rows.length) {
+        await db.query(
+            `UPDATE mkt_pack_pull_task t SET status = 'done', done_at = NOW(), done_by = $2
+              WHERE t.status = 'open' AND t.kind IN ('pull', 'find')
+                AND EXISTS (SELECT 1 FROM mkt_vault_card v WHERE v.id = ANY($1::uuid[])
+                             AND v.pack_open_id = t.pack_open_id AND v.mystery_card_id = t.mystery_card_id)`,
+            [rows.map((r) => r.id), String(by || "staff").slice(0, 60)]
+        ).catch((e) => logger.warn("vault.collect.close_task_failed", { message: e?.message }));
+        const orderIds = [...new Set(rows.map((r) => r.order_id).filter(Boolean))];
+        if (orderIds.length) {
+            await db.query(
+                `UPDATE shop_orders o SET fulfillment_status = 'picked_up', fulfilled_at = NOW(), archived_at = NOW(), updated_at = NOW()
+                  WHERE o.id = ANY($1::uuid[]) AND o.vault_order AND o.fulfillment_mode = 'pickup'
+                    AND o.fulfillment_status IN ('unfulfilled', 'ready')
+                    AND NOT EXISTS (SELECT 1 FROM mkt_vault_card v WHERE v.order_id = o.id AND v.status = 'on_order')`,
+                [orderIds]
+            ).catch((e) => logger.warn("vault.collect.finish_order_failed", { message: e?.message }));
+        }
+    }
     // One event per card so the member's own vault history says where it went, in the same list that
     // already shows them opening and selling. A silent disappearance is the thing support cannot answer.
     for (const r of rows) {
@@ -112,6 +135,9 @@ export async function collectVaultCards({ buyerId = null, cardIds = null, packOp
     }
     return rows;
 }
+
+/** Said by every "out of stock" button on a ripped card's order: the refund for those is the pack price, on the queue. */
+export const VAULT_MISSING = "This is a ripped card. If you can't find it, open Shelf Queue and mark it not found there: that refunds the pack.";
 
 /** Everything the vault screen needs, in one read. */
 export async function getVault(buyerId) {
@@ -421,7 +447,8 @@ export async function sweepExpiredVaultCards({ limit = 200, now = new Date() } =
 /** Cards eligible to leave the building right now — the hold in §12 is applied here, not in the UI. */
 export async function releasableCards(buyerId, cardIds) {
     const rows = await db.query(
-        `SELECT id, card_name, current_value_cents, releasable_at, square_variation_id
+        `SELECT id, card_name, current_value_cents, releasable_at, square_variation_id,
+                card_number, set_name, condition, image_url
          FROM mkt_vault_card
          WHERE buyer_id = $1 AND id = ANY($2::uuid[]) AND status = 'held'`,
         [buyerId, cardIds]
@@ -536,9 +563,16 @@ export async function createVaultOrder({
         if (!spent.ok) return { ok: false, error: "insufficient_credit", neededCents: costCents };
     }
 
+    // Who it's for. The order screen showed a dash, so nobody at the counter could tell whose pickup it was
+    // (Luke, 2026-12-30). Their marketplace name, else their email.
+    const buyer = await db
+        .queryOne(`SELECT COALESCE(NULLIF(TRIM(display_name), ''), email) AS name FROM mkt_buyer WHERE id = $1`, [buyerId])
+        .catch(() => null);
+
     const itemsJson = ready.map((c) => ({
         catalogObjectId: c.square_variation_id || "vault-card",
         name: c.card_name,
+        imageUrl: c.image_url || null,
         quantity: 1,
         // ⚠️ ZERO. The card was paid for when the pack was opened; a vault shipment carries no merchandise
         //    revenue, and billing it again would charge a member twice for one card.
@@ -564,9 +598,9 @@ export async function createVaultOrder({
              shipping_cents, insurance_cents, total_cents, idempotency_key, items_json, fulfillment_mode,
              shipping_name, shipping_email, shipping_phone, shipping_address_line1, shipping_address_line2,
              shipping_city, shipping_state, shipping_postal_code, shipping_country,
-             easypost_shipment_id, easypost_rate_id, customer_email, vault_order, status, square_status)
+             easypost_shipment_id, easypost_rate_id, customer_email, customer_name, vault_order, status, square_status)
          VALUES ('VAULT', $1, $2, 0, 0, $3, $4, $5, $6, $7, $8::jsonb, $9,
-                 $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $11, TRUE, 'completed', 'VAULT')
+                 $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $11, $21, TRUE, 'completed', 'VAULT')
          RETURNING id, created_at`,
         [
             `Vault ${fulfillment === PICKUP ? "pickup" : "shipment"} (${ready.length} card${ready.length === 1 ? "" : "s"})`,
@@ -583,7 +617,7 @@ export async function createVaultOrder({
             shipping?.name || null, shipping?.email || null, shipping?.phone || null,
             shipping?.addressLine1 || null, shipping?.addressLine2 || null, shipping?.city || null,
             shipping?.state || null, shipping?.postalCode || null, shipping?.country || "US",
-            shipmentId, rateId,
+            shipmentId, rateId, buyer?.name || null,
         ]
     );
 
@@ -640,8 +674,13 @@ export async function createVaultOrder({
  * Shipping orders are not self-cancellable: a bought label is real money, and that falls back to the existing
  * request-cancel review.
  */
-export async function cancelVaultOrder({ buyerId, orderId }) {
-    if (!vaultOpenFor(buyerId)) return { ok: false, error: "closed" };
+export async function cancelVaultOrder({ buyerId, orderId, staff = false }) {
+    // Staff can cancel a shipping one too, and don't know the member's id: it's on the cards.
+    if (staff) {
+        const own = await db.queryOne(`SELECT buyer_id FROM mkt_vault_card WHERE order_id = $1 LIMIT 1`, [orderId]);
+        buyerId = own?.buyer_id || null;
+        if (!buyerId) return { ok: false, error: "nothing_to_cancel" };
+    } else if (!vaultOpenFor(buyerId)) return { ok: false, error: "closed" };
 
     const order = await db.queryOne(
         `SELECT id, fulfillment_mode, fulfillment_status, shipping_cents, insurance_cents, total_cents
@@ -649,8 +688,8 @@ export async function cancelVaultOrder({ buyerId, orderId }) {
         [orderId]
     );
     if (!order) return { ok: false, error: "not_found" };
-    if (order.fulfillment_mode !== PICKUP) return { ok: false, error: "shipping_order" };
-    if (["picked_up", "cancelled"].includes(order.fulfillment_status)) {
+    if (!staff && order.fulfillment_mode !== PICKUP) return { ok: false, error: "shipping_order" };
+    if (["picked_up", "shipped", "cancelled"].includes(order.fulfillment_status)) {
         return { ok: false, error: "too_late" };
     }
 
@@ -671,9 +710,10 @@ export async function cancelVaultOrder({ buyerId, orderId }) {
 
     await db.query(
         `UPDATE shop_orders
-         SET fulfillment_status = 'cancelled', status = 'canceled', updated_at = NOW()
+         SET fulfillment_status = 'cancelled', updated_at = NOW(),
+             status = CASE WHEN $2::boolean THEN status ELSE 'canceled' END -- the Cancelled tab lists 'completed' ones
          WHERE id = $1`,
-        [orderId]
+        [orderId, staff]
     );
 
     if (wasPrepared) {
@@ -704,7 +744,7 @@ export async function cancelVaultOrder({ buyerId, orderId }) {
         .catch(() => {});
 
     logger.info("vault.order.cancelled", { buyerId, orderId, cards: returned.length, wasPrepared });
-    return { ok: true, returnedCount: returned.length, wasPrepared };
+    return { ok: true, buyerId, returnedCount: returned.length, wasPrepared, chargedCents: money(order.total_cents) };
 }
 
 /**

@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 
 import { refundSquarePayment, restockInventoryForCancel } from "@/lib/consignment/square";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
-import { getOrderCreditApplied, refundOrderCredit } from "@/lib/marketplace/store-credit.js";
+import { addCredit, getOrderCreditApplied, refundOrderCredit } from "@/lib/marketplace/store-credit.js";
+import { VAULT_MISSING, cancelVaultOrder } from "@/lib/marketplace/vault.js";
 import { sendOrderCancelledEmail, sendOutOfStockEmail } from "@/lib/shop-order-email.js";
 import { APOLOGY_CREDIT_CENTS, apologyCreditToken, zeroOutOrderStock } from "@/lib/shop/out-of-stock.js";
 import { SITE_URL } from "@/lib/site";
@@ -63,6 +64,21 @@ export async function POST(request, { params }) {
                 return NextResponse.json({ error: "Order not found." }, { status: 404 });
             }
             if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
+            // ── A RIPPED CARD ───────────────────────────────────────────────────────────────────────────
+            // The member owns it, so cancelling gives it back to their vault. It must never restock Square: that
+            // put a card somebody had already paid for back on sale. Any shipping they paid goes back as credit.
+            if (order.vault_order) {
+                if (order.fulfillment_status === "cancelled") return NextResponse.json({ order, alreadyCancelled: true });
+                if (outOfStock) return NextResponse.json({ error: VAULT_MISSING }, { status: 400 });
+                const back = await cancelVaultOrder({ orderId: order.id, staff: true });
+                if (!back.ok) {
+                    return NextResponse.json({ error: "This ripped card was already handed over or shipped, so it can't be cancelled." }, { status: 400 });
+                }
+                if (back.chargedCents > 0) {
+                    await addCredit(back.buyerId, back.chargedCents, "refund", `vault-ship-cancel:${order.id}`, { reason: "vault_order_cancelled" });
+                }
+                return NextResponse.json({ order: await setShopOrderCancelled(id, { reason }), returnedToVault: back.returnedCount });
+            }
             // ── A TCGPLAYER SALE ────────────────────────────────────────────────────────────────────────
             // The buyer paid TCGplayer, so the refund itself happens THERE: it is queued for the TCGplayer
             // driver (src/lib/tcgplayer/tasks.js). Here we undo our side — the Square sale that recorded it

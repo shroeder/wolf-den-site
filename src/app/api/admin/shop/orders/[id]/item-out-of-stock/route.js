@@ -7,6 +7,7 @@ import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { db } from "@/lib/db";
 import { sendOutOfStockEmail } from "@/lib/shop-order-email.js";
 import { getShopOrderById } from "@/lib/shop-orders";
+import { VAULT_MISSING } from "@/lib/marketplace/vault.js";
 import { APOLOGY_CREDIT_CENTS, apologyCreditToken, zeroOutOrderStock } from "@/lib/shop/out-of-stock.js";
 import { SITE_URL } from "@/lib/site";
 import { withRequestLogging } from "@/lib/server-logger";
@@ -40,6 +41,7 @@ export async function POST(request, { params }) {
             const order = await getShopOrderById(id);
             if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
             if (whatnotRefusal(order)) return NextResponse.json({ error: whatnotRefusal(order) }, { status: 400 });
+            if (order.vault_order) return NextResponse.json({ error: VAULT_MISSING }, { status: 400 });
             const items = parseItems(order.items_json);
             const line = items.find((i) => String(i?.catalogObjectId || "") === cid);
             if (!line) return NextResponse.json({ error: "That card isn't on this order." }, { status: 400 });

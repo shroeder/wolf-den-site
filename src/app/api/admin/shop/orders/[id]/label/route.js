@@ -3,6 +3,7 @@ import { after, NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { getShopOrderById, setShopOrderShipment, setShopOrderShippingLabel, tcgTrackingRequired } from "@/lib/shop-orders";
 import { sendOrderStatusEmail } from "@/lib/shop-order-email.js";
+import { collectVaultCards } from "@/lib/marketplace/vault.js";
 import { buildParcel, buyShippingLabel, getShipment, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
 import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 import { withRequestLogging } from "@/lib/server-logger";
@@ -321,6 +322,12 @@ export async function POST(request, { params }) {
                     warning: "The label was bought but couldn't be saved to the order. Print it from this link now "
                         + "— the order still shows as unfulfilled.",
                 }, { status: 200 });
+            }
+
+            // A ripped card on its way out leaves the member's vault, same as marking the order shipped by hand.
+            if (order.vault_order) {
+                await collectVaultCards({ orderId: id, by: "label" }).catch((e) =>
+                    logger.error("admin.shop.order.label.vault_collect_failed", e, { orderId: id }));
             }
 
             // Buying a label is the SECOND way an order becomes "shipped" (the status dropdown is the
