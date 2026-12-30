@@ -7,6 +7,7 @@ import { connected, WhatnotError } from "@/lib/whatnot/client.js";
 import { moneySummary } from "@/lib/whatnot/ledger.js";
 import { syncOrders } from "@/lib/whatnot/orders.js";
 import { listPacks, publishPack, putBackPack } from "@/lib/whatnot/packs.js";
+import { whatnotPayouts } from "@/lib/whatnot/payouts.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,7 @@ export const maxDuration = 90;
 // The app's Whatnot screen (src/lib/whatnot/cards.js).
 //   GET                                   → { connected, shows, showsError, cards }
 //   GET ?money=1                          → the Money tab (ledger.js moneySummary)
+//   GET ?payouts=1                        → the money bar (payouts.js)
 //   GET ?packs=1                          → { packs } for pack rips (packs.js)
 //   POST { action: "packUp", variationId, count, price, seen, showId } | { action: "packBack", id }
 //   POST { action: "add", card }          → a photographed card
@@ -27,6 +29,7 @@ export async function GET(request) {
         if (authError) return authError;
         try {
             if (new URL(request.url).searchParams.get("money")) return NextResponse.json(await moneySummary());
+            if (new URL(request.url).searchParams.get("payouts")) return NextResponse.json(await whatnotPayouts());
             if (new URL(request.url).searchParams.get("packs")) return NextResponse.json({ packs: await listPacks() });
             let shows = [], showsError = null;
             const cards = await listCards();
