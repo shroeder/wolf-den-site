@@ -292,6 +292,17 @@ async function syncTcgShipment(row, { status, tracking }) {
     }
 }
 
+// ── DONE ORDERS FILE THEMSELVES ──────────────────────────────────────────────────────────────────────────────
+// Luke, 2026-12-30: website orders and store pickups archive when they're marked shipped or picked up. Only on the
+// CHANGE, so one restored by hand stays restored; and one put back to unfulfilled or ready comes back to the list.
+// TCGplayer orders (driver-api.js, once TCGplayer shows it shipped) and Whatnot ones (shipments.js, on delivery)
+// have their own rule. `next` is SQL for the new status; the bare columns are the row's values before the update.
+const archivedAtFor = (next) => `CASE
+                 WHEN ${next} IN ('shipped', 'picked_up') AND fulfillment_status IS DISTINCT FROM ${next}
+                      AND tcg_order_number IS NULL AND whatnot_shipment_id IS NULL THEN NOW()
+                 WHEN ${next} IN ('unfulfilled', 'ready') AND fulfillment_status IN ('shipped', 'picked_up') THEN NULL
+                 ELSE archived_at END`;
+
 export async function setShopOrderShippingLabel(orderId, { labelUrl, trackingNumber, carrier, service }) {
     return db.queryOne(
         `UPDATE shop_orders
@@ -301,6 +312,7 @@ export async function setShopOrderShippingLabel(orderId, { labelUrl, trackingNum
              shipping_service = COALESCE($5, shipping_service),
              fulfillment_status = 'shipped',
              fulfilled_at = COALESCE(fulfilled_at, NOW()),
+             archived_at = ${archivedAtFor("'shipped'")},
              updated_at = NOW()
          WHERE id = $1
          RETURNING *`,
@@ -498,6 +510,7 @@ export async function setShopOrderFulfillment(orderId, { fulfillmentStatus, trac
              -- number. Overwritten only when the caller is sure (see the PATCH route).
              shipping_carrier = COALESCE($4, shipping_carrier),
              fulfilled_at = CASE WHEN $2 IN ('shipped', 'picked_up') THEN NOW() ELSE fulfilled_at END,
+             archived_at = ${archivedAtFor("$2")},
              updated_at = NOW()
          WHERE id = $1
          RETURNING *`,

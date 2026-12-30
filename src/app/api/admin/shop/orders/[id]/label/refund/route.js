@@ -43,7 +43,9 @@ export async function POST(request, { params }) {
                 `UPDATE shop_orders
                  SET shipping_label_url = NULL, tracking_number = NULL,
                      easypost_shipment_id = NULL, easypost_rate_id = NULL,
-                     fulfillment_status = 'unfulfilled', fulfilled_at = NULL, updated_at = NOW()
+                     fulfillment_status = 'unfulfilled', fulfilled_at = NULL,
+                     archived_at = NULL, -- it needs shipping again, so back on the list
+                     updated_at = NOW()
                  WHERE id = $1
                  RETURNING id`,
                 [id]
