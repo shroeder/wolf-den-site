@@ -7,13 +7,13 @@ import { payoutSummary, savePayouts } from "@/lib/tcgplayer/payouts.js";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// The money bar on the app's TCG Integration screen (src/lib/tcgplayer/payouts.js). Bank figures, so `ledger.view`,
-// not `marketplace.manage` like the rest of the TCG routes.
+// The money bar on the app's TCG Integration screen (src/lib/tcgplayer/payouts.js). Both apps show it, so it takes the
+// same `marketplace.manage` as the rest of the TCG routes.
 //   GET                          → the summary, from the last read
 //   POST { pending[], sent[] }   → saves what the phone read off TCGplayer, answers with the new summary
 export async function GET(request) {
     return withRequestLogging(request, "GET /api/admin/tcg/payouts", async ({ logger, internalError }) => {
-        const authError = await requireAdminAccess(request, "ledger.view", logger);
+        const authError = await requireAdminAccess(request, "marketplace.manage", logger);
         if (authError) return authError;
         try {
             return NextResponse.json(await payoutSummary());
@@ -25,7 +25,7 @@ export async function GET(request) {
 
 export async function POST(request) {
     return withRequestLogging(request, "POST /api/admin/tcg/payouts", async ({ logger, internalError }) => {
-        const authError = await requireAdminAccess(request, "ledger.view", logger);
+        const authError = await requireAdminAccess(request, "marketplace.manage", logger);
         if (authError) return authError;
         try {
             const body = await request.json().catch(() => ({}));
