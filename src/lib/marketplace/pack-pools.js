@@ -95,17 +95,17 @@ export const PACK_POOLS = [
     // Green / blue / purple is the uncommon-rare-epic ramp from pack-rarity.js. It deliberately stops short
     // of legendary gold: the crest is gold, and a gold bag turns the wolf into a sticker.
     { key: "pkmn5", brand: "Pokémon $5", channel: "shelf", category: "Pokemon Single Card",
-        priceCents: 500, floorMult: 0, ceilMult: 5, art: "/images/packs/mystery-bag-t5-600.webp" },
+        priceCents: 500, floorMult: 0, ceilMult: 3, art: "/images/packs/mystery-bag-t5-600.webp" },
     { key: "pkmn10", brand: "Pokémon $10", channel: "shelf", category: "Pokemon Single Card",
-        priceCents: 1000, floorMult: 0.2, ceilMult: 6, art: "/images/packs/mystery-bag-t10-600.webp" },
+        priceCents: 1000, floorMult: 0.2, ceilMult: 3, art: "/images/packs/mystery-bag-t10-600.webp" },
     { key: "pkmn15", brand: "Pokémon $15", channel: "shelf", category: "Pokemon Single Card",
-        priceCents: 1500, floorMult: 0.25, ceilMult: 20, art: "/images/packs/mystery-bag-t15-600.webp" },
+        priceCents: 1500, floorMult: 0.25, ceilMult: 3, art: "/images/packs/mystery-bag-t15-600.webp" },
     { key: "mtg5", brand: "Magic $5", channel: "shelf", category: "Magic Single Card",
-        priceCents: 500, floorMult: 0, ceilMult: 5, art: "/images/packs/mystery-bag-t5-600.webp" },
+        priceCents: 500, floorMult: 0, ceilMult: 3, art: "/images/packs/mystery-bag-t5-600.webp" },
     { key: "mtg10", brand: "Magic $10", channel: "shelf", category: "Magic Single Card",
-        priceCents: 1000, floorMult: 0.2, ceilMult: 6, art: "/images/packs/mystery-bag-t10-600.webp" },
+        priceCents: 1000, floorMult: 0.2, ceilMult: 3, art: "/images/packs/mystery-bag-t10-600.webp" },
     { key: "mtg15", brand: "Magic $15", channel: "shelf", category: "Magic Single Card",
-        priceCents: 1500, floorMult: 0.25, ceilMult: 20, art: "/images/packs/mystery-bag-t15-600.webp" },
+        priceCents: 1500, floorMult: 0.25, ceilMult: 3, art: "/images/packs/mystery-bag-t15-600.webp" },
     // ⚠️ YU-GI-OH IS DELIBERATELY ABSENT, AND NOT BECAUSE IT BROKE. Luke, 2026-10-27: "3 for pokemon and
     // magic lets remove yu gi oh." The numbers agree: 52 units averaging $6.58, so a $15 Yu-Gi-Oh pack
     // clears a 56% margin — not a win, a figure somebody works out and resents. It returns when the shelf
