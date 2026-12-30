@@ -78,7 +78,8 @@ export async function GET(request) {
                     bandOdds: (!opened && (p.firstOpenBandOdds || []).length ? p.firstOpenBandOdds : p.bandOdds) || [],
                     // So the sheet can say WHY their board is different, instead of quietly showing
                     // another one. "Your first pack can't give you junk" is worth saying out loud.
-                    firstOpenFloorCents: !opened ? (p.firstOpenFloorCents || 0) : 0,
+                    // 0 when it removes nothing (the $15s, whose ordinary floor is already this high).
+                    firstOpenFloorCents: !opened && p.firstOpenFloorCents > p.bandLoCents ? p.firstOpenFloorCents : 0,
                     // ⚠️ EACH POOL CARRIES ITS OWN CONTENTS. The sheet used to read one global card list
                     //    because there was one pool; with a carousel that would show the BAGS' cards under a
                     //    Pokémon pack — the one screen on this feature whose entire job is being accurate
@@ -89,7 +90,9 @@ export async function GET(request) {
                     //    themselves that the pack is worth coming back for.
                     cards: await shelfPoolCards(poolByKey(p.key)),
                     // §9.2 — the real figure, one tap in behind "what's inside", never on the carousel face.
-                    beatsBp: await beatsPriceBp(poolByKey(p.key), p.priceCents, p.alpha),
+                    beatsBp: await (!opened && p.firstOpenFloorCents > 0
+                        ? beatsPriceBp(poolByKey(p.key), p.priceCents, p.firstOpenAlpha, p.firstOpenFloorCents)
+                        : beatsPriceBp(poolByKey(p.key), p.priceCents, p.alpha)),
                 })))),
             ];
 

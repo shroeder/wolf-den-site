@@ -74,9 +74,13 @@ export const PACK_POOLS = [
     // So each tier is a BAND as well as a curve. Multiples of the pack price rather than fixed dollars, so
     // the ladder keeps its shape if prices ever move:
     //
-    //   $5   floor 0.00x   ceiling  5x  ($25)   — cheap, capped, the volume pack
-    //   $10  floor 0.20x   ceiling  6x  ($60)   — a real minimum, a bigger roof
-    //   $15  floor 0.25x   ceiling 20x  ($300)  — the only pack that can hit the top of the shelf
+    //   $5   floor 0.00x   ceiling  3x  ($15)
+    //   $10  floor 0.20x   ceiling  3x  ($30)
+    //   $15  floor 0.25x   ceiling  3x  ($45)
+    //
+    // ⚠️ EVERY CEILING IS 3x NOW. They were 5x / 6x / 20x, so a $15 pack could pay $289 and about 1 in 18
+    // paid more than triple. Luke, 2026-12-29, on every other site: "you almost always either lose money or
+    // win about 10% of your bet back... And very rarely you win about 200 to 300%."
     //
     // ⚠️ THE CEILING IS WHAT MAKES THE TIERS WORTH DIFFERENT MONEY, and the floor is what makes the dearer
     // ones feel safe. Alpha still does the EV work INSIDE the band; the band decides what is reachable at
@@ -113,12 +117,27 @@ export const PACK_POOLS = [
 // Every tier solves its alpha against this. 15% is not a guess: at 100% sell-back the ONLY margin left is
 // price − EV, so this number IS the business. Raising it makes packs meaner; lowering it eats the only
 // cushion there is. Model any change with scripts/pack-weights.mjs before touching it.
-export const TARGET_MARGIN_BP = 1500;
+// ⚠️ 15% -> 30%, Luke, 2026-12-29: "ours is super generous... fundamentally flawed." At 15% even a capped $5
+// pack beat 2x its price about 1 time in 14. This is a CEILING on the payout, not a promise of it: a tier
+// whose capped shelf already averages less (both $10s and both $15s) draws uniformly and pays what it pays.
+export const TARGET_MARGIN_BP = 3000;
 
 // ⚠️ THE FIRST OPEN RESHAPES THE DRAW BUT NEVER THE MEAN. Cards below this fraction of the pack price are
 // dropped from a member's FIRST open and alpha is re-solved on what remains, landing on the same EV. See the
 // long note on solveAlpha — the constraint is alt-farming, which this game has already lived through.
 export const FIRST_OPEN_FLOOR_BP = 2500;
+
+/**
+ * The value range a tier can actually draw from, in cents. `hi` is 0 when there is no ceiling.
+ * ⚠️ ONE FUNCTION, because the draw, the odds, the card list and the promos must all describe the same cards.
+ */
+export function poolBand(pool) {
+    const price = Number(pool?.priceCents) || 0;
+    return {
+        lo: Math.round(price * (Number(pool?.floorMult) || 0)),
+        hi: pool?.ceilMult ? Math.round(price * Number(pool.ceilMult)) : 0,
+    };
+}
 
 export const poolByKey = (key) => PACK_POOLS.find((p) => p.key === key) || null;
 export const shelfPools = () => PACK_POOLS.filter((p) => p.channel === "shelf");
@@ -218,6 +237,9 @@ export async function shelfPoolCards(pool, { limit = 40 } = {}) {
     //     the shelf are sold_back, with reshelve tasks open against them. Filtering on "has ever been in a
     //     vault" would quietly delete cards the shop is deliberately selling again.
     // Only a HELD copy is unavailable, and only that copy.
+    // ⚠️ ONLY WHAT THIS PACK CAN PULL. This listed the whole category, best first, so a capped pack showed
+    // cards it could never hand over at the top of "what's inside".
+    const band = poolBand(pool);
     const rows = await db
         .query(
             `SELECT f.name, f.price, f.image_url,
@@ -232,9 +254,11 @@ export async function shelfPoolCards(pool, { limit = 40 } = {}) {
                ) v ON v.square_variation_id = f.variation_id
               WHERE f.in_stock AND f.quantity > 0 AND NOT f.consigned
                 AND f.category_names = $1
+                AND f.price * 100 >= $3
+                AND ($4 <= 0 OR f.price * 100 <= $4)
               ORDER BY f.price DESC
               LIMIT $2`,
-            [pool.category, limit]
+            [pool.category, limit, band.lo, band.hi]
         )
         .catch(() => []);
     // ── ⚠️ SHAPE THIS THE SAME WAY A BAG'S CARD IS SHAPED ───────────────────────────────────────────────
@@ -284,8 +308,10 @@ export async function shelfPoolCards(pool, { limit = 40 } = {}) {
  * built the chest inspect card: "asked for, on the way to spending, off the same table the roll uses". A
  * hand-maintained odds figure is a figure that drifts from the thing it describes; this one cannot.
  */
-export async function beatsPriceBp(pool, priceCents, alpha = 0) {
+export async function beatsPriceBp(pool, priceCents, alpha = 0, floorCents = 0) {
     if (!pool?.category || !(priceCents > 0)) return null;
+    // Same population as the draw: inside the band, and above the first-open floor when that applies.
+    const band = poolBand(pool);
     const row = await db
         .queryOne(
             // ── ⚠️ WEIGHTED BY THE DRAW, NOT BY STOCK ───────────────────────────────────────────────────
@@ -303,8 +329,10 @@ export async function beatsPriceBp(pool, priceCents, alpha = 0) {
                              FILTER (WHERE price * 100 >= $2), 0)::float AS beats
                FROM inventory_feed
               WHERE in_stock AND quantity > 0 AND NOT consigned
-                AND category_names = $1`,
-            [pool.category, priceCents, alpha]
+                AND category_names = $1
+                AND price * 100 >= $4
+                AND ($5 <= 0 OR price * 100 <= $5)`,
+            [pool.category, priceCents, alpha, Math.max(band.lo, floorCents), band.hi]
         )
         .catch(() => null);
     if (!row || !row.wsum) return null;
@@ -342,7 +370,7 @@ export async function recomputePools({ now = null, source = "cron" } = {}) {
         });
         if (!stats) continue;
 
-        const reason = closedReason(stats);
+        let reason = closedReason(stats);
 
         // ── ⚠️ THE PRICE IS GIVEN; alpha IS WHAT THIS FUNCTION SOLVES FOR ──────────────────────────────
         // This used to be the other way round — price = ceil(EV / $5) * $5, with a hold so it could not
@@ -358,9 +386,13 @@ export async function recomputePools({ now = null, source = "cron" } = {}) {
         //    alpha on the full shelf and then drawing from a band would put the EV off by the whole weight
         //    of everything the band excluded.
         const allUnits = await poolUnits(pool);
-        const bandLo = Math.round(priceCents * (Number(pool.floorMult) || 0));
-        const bandHi = pool.ceilMult ? Math.round(priceCents * Number(pool.ceilMult)) : Infinity;
+        const band = poolBand(pool);
+        const bandLo = band.lo;
+        const bandHi = band.hi || Infinity;
         const units = allUnits.filter((u) => u.cents >= bandLo && u.cents <= bandHi);
+        // How many cards the pack can really draw — what the face shows, and what "too thin to sell" means.
+        const bandUnits = units.reduce((n, u) => n + u.qty, 0);
+        if (!reason && bandUnits < MIN_UNITS) reason = "too_few";
         const alpha = solveAlpha(units, targetEv);
         // ⚠️ null means even alpha 6 cannot hold the margin — the pool is too rich for this price point.
         //    That CLOSES the tier rather than selling it at a loss, and says so.
@@ -426,7 +458,7 @@ export async function recomputePools({ now = null, source = "cron" } = {}) {
                 [
                     pool.key, priceCents, evCents, stats.evCents, unreachable ? 0 : alpha,
                     firstOk ? floorCents : 0, firstOk ? firstAlpha : 0,
-                    stats.units, stats.lines, medianCents,
+                    bandUnits, stats.lines, medianCents,
                     unreachable ? stats.minCents : bandMinCents, unreachable ? stats.maxCents : bandMaxCents, stats.topShareBp,
                     !reason && !unreachable, unreachable ? "too_rich_for_price" : reason,
                     JSON.stringify(bands),
@@ -500,6 +532,7 @@ export async function poolStates() {
             // ⚠️ THE ODDS LINE NEEDS THIS. Three tiers share one shelf, so alpha is the ONLY thing that
             //    distinguishes them — any figure computed without it describes the $15 pack.
             alpha: Number(s?.alpha ?? 0),
+            firstOpenAlpha: Number(s?.first_open_alpha ?? 0),
             // The odds board the picker shows. Already JSON in the column; never recomputed per request.
             bandOdds: Array.isArray(s?.band_odds) ? s.band_odds : [],
             firstOpenBandOdds: Array.isArray(s?.first_open_band_odds) ? s.first_open_band_odds : [],

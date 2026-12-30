@@ -890,7 +890,7 @@ export default function PackOpenClient({ initial, hideLaunch = false, openSignal
                                        off the same shelf.
 
                                        Neither reason survives. Max pull now differs per tier because each
-                                       tier is banded ($25 / $60 / $279) and the bags are coloured on the
+                                       tier is banded (3x its price) and the bags are coloured on the
                                        rarity ramp, so the face separates them without it. And the honesty
                                        job is done far better one tap in, where the odds board shows every
                                        band with its real range and chance — a full distribution beats a
@@ -1229,10 +1229,10 @@ export default function PackOpenClient({ initial, hideLaunch = false, openSignal
                         The claim had to change because the board beneath it is now the first-open board.
                         Showing a member different numbers under a line insisting the numbers are the same
                         is worse than the mismatch it replaced. */}
-                    {firstOpen ? (
+                    {firstOpen && chosen?.firstOpenFloorCents > 0 ? (
                         <p className="pk-first-promise">
-                            <strong>Your first pack: no duds.</strong> We take the filler out and re-draw the
-                            odds below around what is left — same average value, fewer ways to be let down.
+                            <strong>Your first pack: no duds.</strong> We take the cheapest cards out. The
+                            odds below are the ones your first pack draws on.
                         </p>
                     ) : null}
                     <p className="pk-fine">Opens are final. The card is yours either way.</p>
@@ -1282,7 +1282,7 @@ export default function PackOpenClient({ initial, hideLaunch = false, openSignal
                         computed off the same pool query the pull uses rather than typed. */}
                     {chosen?.beatsBp != null ? (
                         <p className="pk-shelf-odds">
-                            {`${(chosen.beatsBp / 100).toFixed(0)}% of cards in here are worth ${usd(priceCents)} or more.`}
+                            {`${(chosen.beatsBp / 100).toFixed(0)}% chance of a card worth ${usd(priceCents)} or more.`}
                         </p>
                     ) : null}
                     {/* ── THE CARD, NOT A ROW OF TEXT ──────────────────────────────────────────────────

@@ -30,7 +30,7 @@ const q = (t, p = []) => sql.query(t, p);
 const d = (c) => "$" + (Number(c || 0) / 100).toFixed(2);
 const pct = (n) => (Number.isFinite(n) ? n.toFixed(1) : "—").padStart(6) + "%";
 
-const TARGET_MARGIN_PCT = 15;   // TARGET_MARGIN_BP in pack-pools.js
+const TARGET_MARGIN_PCT = 30;   // TARGET_MARGIN_BP in pack-pools.js
 
 const all = (await q(`
     SELECT COUNT(*)::int n, SUM(price_cents)::bigint paid, SUM(card_value_cents)::bigint shelf,
