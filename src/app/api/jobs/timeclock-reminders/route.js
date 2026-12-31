@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 
-import { runStockCountReminders } from "@/lib/admin/stock-count.js";
 import { runEventReminders } from "@/lib/admin-app/event-reminders.js";
 import { runPullQueueReminder } from "@/lib/admin-app/pull-queue-reminder.js";
 import { runTimeclockReminders } from "@/lib/admin-app/timeclock-reminders.js";
@@ -27,18 +26,16 @@ export async function GET(request) {
             // queue reminder fires in the same clock-in window and decides that for itself against the shop's
             // clock; see the long note in pull-queue-reminder.js for why it is not a branch inside the
             // timeclock module.
-            const [clock, events, queue, count] = await Promise.allSettled([
+            const [clock, events, queue] = await Promise.allSettled([
                 runTimeclockReminders({ dryRun }),
                 runEventReminders({ dryRun }),
                 runPullQueueReminder({ dryRun }),
-                runStockCountReminders({ dryRun }),
             ]);
             return NextResponse.json({
                 success: true,
                 ...(clock.status === "fulfilled" ? clock.value : { clockError: String(clock.reason?.message || clock.reason) }),
                 events: events.status === "fulfilled" ? events.value : { error: String(events.reason?.message || events.reason) },
                 pullQueue: queue.status === "fulfilled" ? queue.value : { error: String(queue.reason?.message || queue.reason) },
-                stockCount: count.status === "fulfilled" ? count.value : { error: String(count.reason?.message || count.reason) },
             }, { headers: { "Cache-Control": "no-store" } });
         } catch (error) {
             return internalError(error, { event: "timeclock_reminders.failure" });

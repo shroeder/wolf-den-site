@@ -1,11 +1,8 @@
 import "server-only";
 
-import { shiftWindow } from "@/lib/admin-app/timeclock.js";
 import { getInventoryCounts, setShelfCount } from "@/lib/consignment/square";
 import { db } from "@/lib/db";
-import { sendAdminPush } from "@/lib/push/send.js";
 import { createServerLogger } from "@/lib/server-logger";
-import { getSetting, setSetting } from "@/lib/settings.js";
 
 const logger = createServerLogger({ source: "api", subsystem: "stock-count" });
 
@@ -16,11 +13,9 @@ const logger = createServerLogger({ source: "api", subsystem: "stock-count" });
 // shelf, and writes it to Square. Both keep their looks in mkt_stock_audit.
 //
 // ⚠️ DECEMBER 31 IS THE TAX COUNT. What Square says at 11:50 PM that night becomes the year-end stock (schedule-c.js), so
-// that day has its own round, reminders, and a report to Luke.
+// that day has its own round. No alerts or reminders: Luke had them taken out 2026-12-31, he only wanted one count.
 
 const ZONE = "America/Chicago";
-const SETTING_STATE = "stock_count_reminder_state";
-const SETTING_FINISHED = "stock_count_finished_round";
 const dayKey = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 // Pre-orders haven't arrived and event seats aren't things. Same two that stockAtCost leaves out.
@@ -149,74 +144,5 @@ export async function saveCount({ variationId, count, shown, by = null }) {
             SET status = EXCLUDED.status, quantity = EXCLUDED.quantity, verified_by = EXCLUDED.verified_by, verified_at = NOW(), note = NULL`,
         [id, round, n > 0 ? "present" : "missing", n, live, item.name, Math.round(Number(item.price || 0) * 100), by]);
     if (live !== n) logger.info("stock_count.corrected", { variationId: id, from: live, to: n });
-    if (countRound().yearEnd) await tellFinished().catch((error) => logger.warn("finished alert failed", { message: error?.message }));
     return { ok: true, square: n, counted: n };
-}
-
-/** The year-end count is done: tell Luke, once a year, with what it found. Runs on every save, so it lands on the last one. */
-async function tellFinished({ list = null, dryRun = false } = {}) {
-    const l = list || await countChecklist();
-    if (l.left || !l.items || (await getSetting(SETTING_FINISHED, null)) === l.round) return null;
-    const found = await db.queryOne(
-        `SELECT COUNT(*) FILTER (WHERE quantity < expected)::int AS short, COUNT(*) FILTER (WHERE quantity > expected)::int AS extra
-           FROM mkt_stock_audit WHERE round = $1`, [l.round]);
-    const alert = {
-        title: "Stock count finished",
-        body: `All ${l.items} items are counted. ${found.short} came up short and ${found.extra} had more than Square thought. Ask Claude to go over it with you.`,
-    };
-    if (!dryRun) {
-        await setSetting(SETTING_FINISHED, l.round);
-        await sendAdminPush({ ...alert, route: "stockAudit", sound: { kind: "reminder" }, data: { type: "stock_count", key: "finished" }, channels: ["full", "employee"] });
-    }
-    return alert;
-}
-
-/**
- * December 31 only. Rides the half-hourly timeclock job.
- * Before opening, then hourly while the shop is open, then every half hour from an hour before close until it's done.
- */
-export async function runStockCountReminders({ dryRun = false, now = new Date(), win = shiftWindow(now) } = {}) {
-    const day = dayKey(now);
-    if (day.slice(5) !== "12-31") return { skipped: "not_december_31" };
-    const [list, raw] = await Promise.all([countChecklist(), getSetting(SETTING_STATE, null)]);
-    let state = {};
-    try { state = (typeof raw === "string" ? JSON.parse(raw) : raw) || {}; } catch { state = {}; }
-    if (state.day !== day) state = { day };
-    const sent = [];
-    const push = async (key, title, body, channels) => {
-        sent.push({ key, title, body, channels });
-        if (!dryRun) await sendAdminPush({ title, body, route: "stockAudit", sound: { kind: "reminder" }, data: { type: "stock_count", key }, channels }).catch(() => {});
-    };
-    const since = (at) => (at ? (now.getTime() - at) / 60000 : Infinity);
-    const minute = Number(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "2-digit", hour12: false }).format(now)) % 24 * 60
-        + Number(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, minute: "2-digit" }).format(now));
-    const closing = win.open ? win.untilClose != null && win.untilClose <= 60 : !win.preOpen;
-
-    if (!list.left) {
-        const alert = await tellFinished({ list, dryRun });
-        if (alert) sent.push({ key: "finished", ...alert, channels: ["full", "employee"] });
-    } else if (win.preOpen) {
-        if (win.untilOpen <= 45 && !state.start) {
-            await push("start", "Year-end stock count today", `The shop's taxes depend on tonight's count, and we only get one shot. ${list.left} items to go, most valuable first. Tap to start.`, ["employee"]);
-            state.start = now.getTime(); state.last = now.getTime();
-        }
-    } else if (minute < 23 * 60 + 45) {
-        // A few minutes' slack: the job never lands on the exact second it did last time.
-        if (since(state.last) >= (closing ? 25 : 55)) {
-            await push("nag", closing ? "Finish the stock count before you go" : "Stock count",
-                `${list.done} of ${list.items} counted, ${list.left} to go. Next: ${list.next}.`, ["employee"]);
-            state.last = now.getTime();
-        }
-        if (closing && !state.owner) {
-            await push("owner", "Stock count isn't finished", `${list.left} of ${list.items} items are still uncounted. It has to be in Square by 11:50 tonight.`, ["full"]);
-            state.owner = now.getTime();
-        }
-        // He may go home with some left. Luke should hear that too, while there's still time to do something about it.
-        if (minute >= 22 * 60 && !state.ownerLate) {
-            await push("owner_late", "Stock count stopped short", `${list.done} of ${list.items} items were counted. The other ${list.left} keep Square's number. Ask Claude to go over it with you.`, ["full"]);
-            state.ownerLate = now.getTime();
-        }
-    }
-    if (!dryRun && sent.length) await setSetting(SETTING_STATE, JSON.stringify(state));
-    return { day, left: list.left, sent };
 }
