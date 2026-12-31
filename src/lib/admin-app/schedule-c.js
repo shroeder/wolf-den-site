@@ -124,7 +124,11 @@ export function copyYearFor(today) {
 export async function takeTaxYearSnapshot() {
     const today = dayKey(Date.now());
     const year = Number(today.slice(0, 4));
-    const [sold, stock, owed] = await Promise.all([squareSales(year), stockAtCost(), consignorsOwed()]);
+    // One at a time: all three read the whole catalog or the whole year, and Square refuses them together. The shelf goes first,
+    // so it is as close to closing as it can be.
+    const stock = await stockAtCost();
+    const sold = await squareSales(year);
+    const owed = await consignorsOwed();
     const sales = { ...sold, consignorsOwed: owed };
     if (!stock.items) throw new Error("Square returned no stock; keeping the last count");
     await db.query(

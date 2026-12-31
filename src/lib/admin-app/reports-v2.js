@@ -4,6 +4,7 @@ import { db } from "@/lib/db.js";
 import { annotateFifoCosts } from "@/lib/admin-app/fifo-annotate.js";
 import { remapSaleLines } from "@/lib/admin-app/sale-remap.js";
 import { createServerLogger } from "@/lib/server-logger";
+import { patientFetch } from "@/lib/square-patient-fetch.js";
 import { expandShopOrders } from "@/lib/admin-app/shop-order-lines.js";
 import { addDays, dateParts, dayKey, hourOf, startOfDayMillis, ZONE } from "@/lib/admin-app/chicago-day.js";
 
@@ -46,7 +47,7 @@ function squareHeaders() {
 }
 
 async function squarePost(path, body) {
-    const r = await fetch(`${SQUARE_BASE}${path}`, { method: "POST", headers: squareHeaders(), body: JSON.stringify(body) });
+    const r = await patientFetch(`${SQUARE_BASE}${path}`, { method: "POST", headers: squareHeaders(), body: JSON.stringify(body) });
     const text = await r.text();
     if (!r.ok) {
         let detail = "";
@@ -57,7 +58,7 @@ async function squarePost(path, body) {
 }
 
 async function squareGet(path) {
-    const r = await fetch(`${SQUARE_BASE}${path}`, { headers: squareHeaders() });
+    const r = await patientFetch(`${SQUARE_BASE}${path}`, { headers: squareHeaders() });
     if (!r.ok) throw new Error(`Square ${path} failed (${r.status})`);
     return r.json();
 }

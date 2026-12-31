@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { shared, TTL } from "@/lib/marketplace/shared-cache.js";
 import { createServerLogger } from "@/lib/server-logger";
+import { patientFetch } from "@/lib/square-patient-fetch.js";
 
 const SQUARE_API_BASE = "https://connect.squareup.com";
 const DEFAULT_SALES_LOOKBACK_DAYS = 90;
@@ -130,7 +131,7 @@ export async function squareFetch(path, init = {}) {
     });
 
     try {
-        const response = await fetch(`${SQUARE_API_BASE}${path}`, {
+        const response = await patientFetch(`${SQUARE_API_BASE}${path}`, {
             ...init,
             headers: {
                 ...getSquareHeaders(),

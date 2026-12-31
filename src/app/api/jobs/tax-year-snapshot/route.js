@@ -22,13 +22,17 @@ export async function GET(request) {
         }
         const runId = await startJobRun("tax-year-snapshot");
         try {
-            const result = await takeTaxYearSnapshot();
+            const result = await takeTaxYearSnapshot().catch(async (error) => {
+                logger.warn("taxYear.snapshot_retry", { message: error?.message });
+                await new Promise((resolve) => setTimeout(resolve, 30_000));
+                return takeTaxYearSnapshot();
+            });
             await finishJobRun(runId, { detail: result });
             logger.info("taxYear.snapshot", result);
             return NextResponse.json({ ok: true, ...result });
         } catch (error) {
             await finishJobRun(runId, { ok: false, error: error?.stack || error });
-            await sendAdminPush({ title: "Tax stock save failed", body: "Tonight's shelf didn't save for the tax form. Ask Claude to look at it.", channels: ["full"] }).catch(() => {});
+            await sendAdminPush({ title: "Tax form didn't update tonight", body: "The stock count is safe in Square. Only the copy on the tax form failed. Ask Claude to run it again.", channels: ["full"] }).catch(() => {});
             return internalError(error, { event: "taxYear.snapshot_failed" });
         }
     });
