@@ -29,14 +29,21 @@ const ON_SHELF = "f.name !~* '^\\[pre-?order\\]' AND f.category_names !~* '^even
 /** The round today belongs to, and any earlier one whose looks still count. */
 export function countRound(day = dayKey()) {
     const [year, month, date] = day.split("-");
-    if (month === "12" && Number(date) >= 26) return { round: `${year}-year-end`, also: `${year}-12`, yearEnd: true, year: Number(year) };
+    if (month === "12" && Number(date) >= 26) return { round: `${year}-year-end`, also: `${year}-year-end`, yearEnd: true, year: Number(year) };
     return { round: `${year}-${month}`, also: `${year}-${month}`, yearEnd: false, year: Number(year) };
 }
 
-// One row per item with its look, if it had one. A "skipped" is not a look.
+// An item whose count looked wrong. Marked by hand in mkt_stock_audit.note; it sits in its own list, first, until he counts it again.
+const RECHECK = "recheck";
+const RECHECK_LIST = "Check these again";
+
+// One row per item with its look, if it had one. A "skipped" is not a look, and neither is one waiting for a second count.
 const ROWS = `
-    SELECT f.variation_id, f.name, f.image_url, f.price::float AS price, f.quantity, f.category_names AS category, f.consigned,
-           a.quantity AS counted, a.expected, a.status, a.verified_at
+    SELECT f.variation_id, f.name, f.image_url, f.price::float AS price, f.quantity, f.consigned,
+           CASE WHEN a.note = '${RECHECK}' THEN '${RECHECK_LIST}' ELSE f.category_names END AS category,
+           CASE WHEN a.note = '${RECHECK}' THEN a.quantity END AS doubted,
+           CASE WHEN a.note IS DISTINCT FROM '${RECHECK}' THEN a.quantity END AS counted, a.expected,
+           CASE WHEN a.note IS DISTINCT FROM '${RECHECK}' THEN a.status END AS status, a.verified_at
       FROM inventory_feed f
       LEFT JOIN LATERAL (
             SELECT * FROM mkt_stock_audit x
@@ -53,7 +60,7 @@ export async function countChecklist() {
                 COUNT(*) FILTER (WHERE counted IS NOT NULL AND counted <> expected)::int AS fixed
            FROM (${ROWS}) r GROUP BY category`, [round, also]);
     // Sealed first, singles after, consignors last: the most money per minute of counting, and a consignor's stock isn't ours.
-    const rank = (c) => (c.consigned ? 2 : /single/i.test(c.name) ? 1 : 0);
+    const rank = (c) => (c.name === RECHECK_LIST ? -1 : c.consigned ? 2 : /single/i.test(c.name) ? 1 : 0);
     const categories = rows
         .map((c) => ({ name: c.category, items: c.items, done: c.done, fixed: c.fixed, consigned: Boolean(c.consigned), value: c.value }))
         .sort((a, b) => rank(a) - rank(b) || b.value - a.value)
@@ -61,11 +68,13 @@ export async function countChecklist() {
     const ours = categories.filter((c) => !c.consigned);
     const items = ours.reduce((n, c) => n + c.items, 0);
     const done = ours.reduce((n, c) => n + c.done, 0);
+    const again = ours.find((c) => c.name === RECHECK_LIST)?.items || 0;
     return {
         ok: true, round, yearEnd,
         title: yearEnd ? "Year-end stock count" : "Stock count",
         intro: yearEnd
             ? [
+                ...(again ? [`Great work on the count. ${again} of them came out far from what Square had, so please look for those once more: the back room, the case, the shelves, and opened boxes. They're in the first list, "${RECHECK_LIST}". If your number was right, enter it again. Then do anything else that still has some left.`] : []),
                 "Why this matters: the shop's taxes depend on exactly what's on the shelf when the year ends. We only get one shot, because once January sales start nobody can go back and check.",
                 "If Square says we have something we don't, the shop pays tax on stuff that isn't there. So the real number is always the right answer, even when it's lower. Coming up short isn't a problem. Guessing is.",
                 "How it works: go top to bottom and finish before you leave Thursday. The most valuable things come first, so if time runs short you've already done the ones that matter most. Every number saves as you go, so you can stop to help a customer and pick up where you left off.",
@@ -81,7 +90,7 @@ export async function countChecklist() {
 }
 
 const itemOut = (r) => ({
-    id: r.variation_id, name: r.name, image: r.image_url || null, price: r.price, category: r.category,
+    id: r.variation_id, name: r.doubted == null ? r.name : `${r.name} (Square had ${r.expected}, you counted ${r.doubted})`, image: r.image_url || null, price: r.price, category: r.category,
     square: Number(r.quantity) || 0, counted: r.status ? (r.counted ?? Number(r.quantity) ?? 0) : null,
 });
 
@@ -137,7 +146,7 @@ export async function saveCount({ variationId, count, shown, by = null }) {
         `INSERT INTO mkt_stock_audit (variation_id, round, status, quantity, expected, name, price_cents, verified_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (round, variation_id) DO UPDATE
-            SET status = EXCLUDED.status, quantity = EXCLUDED.quantity, verified_by = EXCLUDED.verified_by, verified_at = NOW()`,
+            SET status = EXCLUDED.status, quantity = EXCLUDED.quantity, verified_by = EXCLUDED.verified_by, verified_at = NOW(), note = NULL`,
         [id, round, n > 0 ? "present" : "missing", n, live, item.name, Math.round(Number(item.price || 0) * 100), by]);
     if (live !== n) logger.info("stock_count.corrected", { variationId: id, from: live, to: n });
     if (countRound().yearEnd) await tellFinished().catch((error) => logger.warn("finished alert failed", { message: error?.message }));
