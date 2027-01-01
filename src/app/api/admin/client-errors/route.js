@@ -69,3 +69,33 @@ export async function GET(request) {
         }
     });
 }
+
+// The Ledger app's own crashes, sent the next time it opens (CrashReporter.kt). Same table and screen as the site's.
+// Deliberately no push: the person holding the phone already knows it crashed.
+export async function POST(request) {
+    return withRequestLogging(request, "POST /api/admin/client-errors", async ({ logger, internalError }) => {
+        const authError = await requireAdminAccess(request, "marketplace.manage", logger);
+        if (authError) return authError;
+        try {
+            const body = await request.json().catch(() => ({}));
+            const crashes = Array.isArray(body?.crashes) ? body.crashes.slice(0, 30) : [];
+            for (const c of crashes) {
+                const at = Number(c?.at);
+                await db.query(
+                    `INSERT INTO mkt_client_error (path, message, stack, ua, created_at)
+                     VALUES ($1, $2, $3, $4, COALESCE(to_timestamp($5::double precision / 1000), NOW()))`,
+                    [
+                        String(c?.path || "Ledger app").slice(0, 300),
+                        String(c?.message || "(no message)").slice(0, 500),
+                        c?.stack ? String(c.stack).slice(0, 4000) : null,
+                        c?.ua ? String(c.ua).slice(0, 300) : null,
+                        Number.isFinite(at) && at > 0 ? at : null,
+                    ]
+                );
+            }
+            return NextResponse.json({ ok: true, saved: crashes.length });
+        } catch (error) {
+            return internalError(error);
+        }
+    });
+}
