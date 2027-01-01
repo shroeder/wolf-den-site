@@ -3,7 +3,7 @@ import { after, NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { getShopOrderById, setShopOrderShipment, setShopOrderShippingLabel, tcgTrackingRequired } from "@/lib/shop-orders";
 import { sendOrderStatusEmail } from "@/lib/shop-order-email.js";
-import { collectVaultCards } from "@/lib/marketplace/vault.js";
+import { collectVaultCards, settlingMessage, settlingUntil } from "@/lib/marketplace/vault.js";
 import { buildParcel, buyShippingLabel, getShipment, getShippingRates, isEasyPostEnabled } from "@/lib/shipping/easypost";
 import { shippingBoxFor, shippingServiceByEasyPostName, shippingServiceFor } from "@/lib/shipping/own-shipping";
 import { withRequestLogging } from "@/lib/server-logger";
@@ -140,6 +140,9 @@ export async function POST(request, { params }) {
             if (order.fulfillment_mode !== "shipping") {
                 return NextResponse.json({ error: "This is a pickup order; there is nothing to post." }, { status: 400 });
             }
+
+            const until = order.vault_order ? await settlingUntil({ orderId: id }) : null;
+            if (until) return NextResponse.json({ error: settlingMessage(until) }, { status: 400 });
 
             // ── ⚠️ THE SHIPMENT IS MADE HERE NOW, AT THE SCALE ───────────────────────────────────────────
             // Luke, 2026-11-20: the customer picks a USPS service at a flat rate; "the actual admin and

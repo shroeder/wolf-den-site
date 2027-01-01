@@ -323,6 +323,48 @@ export async function sendBadgeAwardedEmail(email, { label, icon = "", descripti
     return true;
 }
 
+// ── THE VAULT'S 7 DAYS ──────────────────────────────────────────────────────────────────────────────────────
+// Sent whatever the member's notification settings are: it is about a card they own, not news.
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+async function sendVaultEmail(email, { name, subject, body }) {
+    if (!email || !process.env.RESEND_API_KEY) return false;
+    const { error } = await getResendClient().emails.send({
+        from: "The Wolf Den <portal@wolfdengamingmn.com>",
+        to: email,
+        subject,
+        html: `
+            <div style="font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;">
+                <p>${name ? `Hey ${esc(name)},` : "Hey there,"}</p>
+                ${body}
+                <p><a href="${baseUrl()}/marketplace/vault" style="display:inline-block;padding:10px 18px;background:#d4af37;color:#171008;text-decoration:none;border-radius:999px;font-weight:700;">Open your Card Vault</a></p>
+            </div>`,
+    });
+    if (error) throw new Error(error.message || "resend_refused"); // Resend reports a refusal, it doesn't throw one
+    return true;
+}
+
+export async function sendVaultWarningEmail(email, { name = "", cards = [], expiresAt } = {}) {
+    const one = cards.length === 1;
+    const when = new Date(expiresAt).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" });
+    return sendVaultEmail(email, {
+        name,
+        subject: one ? `${cards[0].name} sells back soon` : `${cards.length} of your vault cards sell back soon`,
+        body: `<p>Cards stay in your vault for 7 days. After that they sell back to us for store credit. ${one ? "This one goes" : "The first of these goes"} on <b>${when}</b>:</p>
+                <ul>${cards.map((c) => `<li>${esc(c.name)}, for ${formatPrice(c.creditCents / 100)} in store credit</li>`).join("")}</ul>
+                <p>Want to keep ${one ? "it" : "them"}? Order ${one ? "it" : "them"} from your vault before then. Pickup at the shop is free, or we can ship.</p>`,
+    });
+}
+
+export async function sendVaultSoldEmail(email, { name = "", count = 0, creditedCents = 0 } = {}) {
+    const one = count === 1;
+    return sendVaultEmail(email, {
+        name,
+        subject: `${formatPrice(creditedCents / 100)} in store credit from your vault`,
+        body: `<p>${one ? "A card in your vault" : `${count} cards in your vault`} reached the end of ${one ? "its" : "their"} time, so ${one ? "it" : "they"} sold back to us. We added <b>${formatPrice(creditedCents / 100)}</b> in store credit to your account.</p>`,
+    });
+}
+
 // One-time announcement to every member: the Sailing feature has launched.
 export async function sendSailingLaunchEmail(email, { name = "" } = {}) {
     if (!email) return false;

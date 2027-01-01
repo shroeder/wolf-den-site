@@ -5,7 +5,7 @@ import { getShopOrderById, setShopOrderFulfillment, setShopOrderArchived, tcgTra
 import { sendOrderCancelledEmail, sendOrderConfirmationEmail, sendOrderStatusEmail } from "@/lib/shop-order-email.js";
 import { parseTrackingFromScan } from "@/lib/shipping/tracking-scan.js";
 import { withRequestLogging } from "@/lib/server-logger";
-import { collectVaultCards } from "@/lib/marketplace/vault.js";
+import { collectVaultCards, settlingMessage, settlingUntil } from "@/lib/marketplace/vault.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,6 +91,12 @@ export async function PATCH(request, { params }) {
                 return NextResponse.json({
                     error: "TCGplayer needs tracking on orders $49.99 and up. Buy a label for a bubble mailer first.",
                 }, { status: 400 });
+            }
+
+            // A ripped card ordered while its credit is still clearing (vault.js settlingUntil).
+            if (previous?.vault_order && ["ready", "picked_up", "shipped"].includes(fulfillmentStatus)) {
+                const until = await settlingUntil({ orderId: id });
+                if (until) return NextResponse.json({ error: settlingMessage(until) }, { status: 400 });
             }
 
             // ── WHICH CARRIER ACTUALLY HAS THE PARCEL ───────────────────────────────────────────

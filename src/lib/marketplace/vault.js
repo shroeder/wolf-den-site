@@ -12,7 +12,9 @@ import { buyBackCents } from "@/lib/marketplace/buyback.js";
 import { completeBuyBack } from "@/lib/marketplace/vault-restock.js";
 import { poolByKey } from "@/lib/marketplace/pack-pools.js";
 import { vaultOpenFor } from "@/lib/marketplace/vault-gate.js";
-import { VAULT_HOLD_DAYS, vaultExpiryAt } from "@/lib/marketplace/vault-hold.js";
+import { sendVaultSoldEmail, sendVaultWarningEmail } from "@/lib/marketplace/email.js";
+import { sendWebPush } from "@/lib/push/web-push.js";
+import { VAULT_WARN_DAYS } from "@/lib/marketplace/vault-hold.js";
 import { createServerLogger } from "@/lib/server-logger";
 
 const logger = createServerLogger({ source: "api", subsystem: "vault" });
@@ -164,7 +166,9 @@ export async function getVault(buyerId) {
         db.query(
             `SELECT o.id, o.fulfillment_mode, o.fulfillment_status, o.status, o.tracking_number,
                     o.shipping_carrier, o.total_cents, o.created_at,
-                    COUNT(v.id)::int AS card_count
+                    COUNT(v.id)::int AS card_count,
+                    MIN(v.expires_at) FILTER (WHERE v.status = 'on_order') AS sells_back_at,
+                    MAX(v.releasable_at) FILTER (WHERE v.status = 'on_order' AND v.releasable_at > NOW()) AS settling_until
              FROM shop_orders o
              JOIN mkt_vault_card v ON v.order_id = o.id
              WHERE v.buyer_id = $1
@@ -206,6 +210,9 @@ export async function getVault(buyerId) {
             totalCents: money(o.total_cents),
             cardCount: o.card_count,
             createdAt: o.created_at,
+            // The card's own 7 days keep running while it is on order. Cancelling after this sells it back.
+            sellsBackAt: o.sells_back_at || null,
+            settlingUntil: o.settling_until || null,
             // ⚠️ Luke's call: a PICKUP order can be self-cancelled right up until it is picked up — even once
             //    staff have prepared it. A prepared-then-cancelled order raises a re-file task so the cards do
             //    not sit in a holding bag the system believes are back in the vault.
@@ -321,7 +328,7 @@ export async function sellVaultCards({ buyerId, cardIds, auto = false }) {
                     payouts.get(card.id),
                     JSON.stringify({
                         card: card.card_name, marketCents: money(card.current_value_cents),
-                        // What the History tab reads to say "the three days ran out" rather than implying
+                        // What the History tab reads to say "the time ran out" rather than implying
                         // the member pressed something they do not remember pressing.
                         ...(auto ? { auto: true, reason: "expired" } : {}),
                     }),
@@ -388,7 +395,7 @@ export async function sellVaultCards({ buyerId, cardIds, auto = false }) {
 }
 
 // ── THE SWEEP ───────────────────────────────────────────────────────────────────────────────────────────────
-// Luke: "Cards should auto sell back after 3 days."
+// Luke: cards auto-sell after 7 days (vault-hold.js).
 //
 // ⚠️ IT CALLS sellVaultCards. IT DOES NOT WRITE A SALE. That function is four separate jobs — rate the card,
 // move the credit, write the history row, put the single back on the shelf and post the trade — and a second
@@ -404,6 +411,42 @@ export async function sellVaultCards({ buyerId, cardIds, auto = false }) {
 // ⚠️ AND IT NEVER TOUCHES A CARD THAT IS NOT `held`. The guard is in sellVaultCards' own claiming UPDATE as
 // well as in the query below, which is deliberate belt-and-braces: a card that got ordered between this
 // SELECT and that UPDATE must lose the race, because the member has already decided to keep it.
+/** Email and push everyone whose card sells back within VAULT_WARN_DAYS. Once per card, one message per member. */
+export async function warnExpiringVaultCards() {
+    // The UPDATE is the claim, so two overlapping runs cannot both send.
+    const due = await db.query(
+        `UPDATE mkt_vault_card SET expiry_warned_at = NOW()
+          WHERE status = 'held' AND expiry_warned_at IS NULL
+            AND expires_at > NOW() AND expires_at <= NOW() + make_interval(days => $1)
+        RETURNING id, buyer_id, card_name, current_value_cents, expires_at`,
+        [VAULT_WARN_DAYS]
+    ).catch((error) => {
+        logger.error("vault.warn.query_failed", error);
+        return [];
+    });
+    let sent = 0;
+    for (const [buyerId, cards] of Map.groupBy(due, (c) => c.buyer_id)) {
+        const member = await memberContact(buyerId);
+        const expiresAt = cards.map((c) => new Date(c.expires_at)).sort((a, b) => a - b)[0];
+        const emailed = await sendVaultWarningEmail(member?.email, { name: member?.display_name, cards: cards.map(forEmail), expiresAt })
+            .catch((error) => { logger.error("vault.warn.email_failed", error, { buyerId }); return false; });
+        const pushed = await sendWebPush(buyerId, {
+            title: "Your vault card sells back soon",
+            body: `${cards.length === 1 ? cards[0].card_name : `${cards.length} cards`} will sell back for store credit unless you order ${cards.length === 1 ? "it" : "them"}.`,
+            url: "/marketplace/vault", tag: "vault-expiry", kind: "order",
+        });
+        if (emailed || pushed?.sent) { sent += 1; continue; }
+        // Nobody was told: give the claim back so the next hourly run tries again.
+        logger.warn("vault.warn.not_delivered", { buyerId, cards: cards.length });
+        await db.query(`UPDATE mkt_vault_card SET expiry_warned_at = NULL WHERE id = ANY($1::uuid[])`, [cards.map((c) => c.id)]).catch(() => {});
+    }
+    return { warned: sent };
+}
+
+const memberContact = (buyerId) =>
+    db.queryOne(`SELECT email, display_name FROM mkt_buyer WHERE id = $1`, [buyerId]).catch(() => null);
+const forEmail = (c) => ({ name: c.card_name, creditCents: buyBackCents(money(c.current_value_cents)) });
+
 export async function sweepExpiredVaultCards({ limit = 200, now = new Date() } = {}) {
     const due = await db.query(
         `SELECT buyer_id, id
@@ -438,13 +481,36 @@ export async function sweepExpiredVaultCards({ limit = 200, now = new Date() } =
         if (!res?.ok) { failed.push({ buyerId, error: res?.error || "threw" }); continue; }
         cards += res.soldCount;
         creditedCents += res.creditedCents;
+        const member = await memberContact(buyerId);
+        await sendVaultSoldEmail(member?.email, { name: member?.display_name, count: res.soldCount, creditedCents: res.creditedCents })
+            .catch((error) => logger.error("vault.sweep.email_failed", error, { buyerId }));
     }
 
     logger.info("vault.sweep.done", { members: byBuyer.size, cards, creditedCents, failed: failed.length });
     return { ok: true, members: byBuyer.size, cards, creditedCents, failed };
 }
 
-/** Cards eligible to leave the building right now — the hold in §12 is applied here, not in the UI. */
+/**
+ * The day an ORDERED card may leave, if its credit is still settling (§12); null when it may go now.
+ *
+ * ⚠️ EVERY STAFF DOOR THAT HANDS OVER OR SHIPS AN ORDER ASKS THIS FIRST: the order's status, its label, the shelf queue
+ * and the counter hand-over. Members may order during the hold, so these are what keeps the card in the building.
+ */
+export async function settlingUntil({ orderId = null, packOpenId = null, buyerId = null, cardIds = null }) {
+    const row = await db.queryOne(
+        `SELECT MAX(releasable_at) AS until FROM mkt_vault_card
+          WHERE status = 'on_order' AND releasable_at > NOW()
+            AND (order_id = $1::uuid OR pack_open_id = $2::uuid
+                 OR (buyer_id = $3::uuid AND ($4::uuid[] IS NULL OR id = ANY($4::uuid[]))))`,
+        [orderId, packOpenId, buyerId, cardIds?.length ? cardIds : null]
+    );
+    return row?.until || null;
+}
+
+const settleDay = (at) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" });
+export const settlingMessage = (at) => `Keep this card here until ${settleDay(at)}. The store credit that paid for it is still clearing.`;
+
+/** Which of these held cards can leave today (`ready`) and which are waiting on their credit (`held`, §12). */
 export async function releasableCards(buyerId, cardIds) {
     const rows = await db.query(
         `SELECT id, card_name, current_value_cents, releasable_at, square_variation_id,
@@ -463,19 +529,12 @@ export async function releasableCards(buyerId, cardIds) {
 /** Refresh the hold stamp on every held card — used after a credit purchase settles. */
 export async function refreshReleaseHold(buyerId) {
     const at = await releasableAt(buyerId);
-    // ⚠️ THE DEADLINE MOVES WITH THE HOLD, AND ONLY EVER FORWARD. A fresh credit purchase pushes the
-    //    release date out for every held card (§12), which would otherwise leave a card whose three-day
-    //    decision window closes BEFORE the member is allowed to order it — the trap vaultExpiryAt exists
-    //    to prevent, re-created here every time somebody buys credit. GREATEST so a top-up can never
-    //    shorten a window a member has already been shown.
+    // Only the release date moves. The sell-back deadline never does: see vaultExpiryAt.
     await db
         .query(
-            `UPDATE mkt_vault_card
-                SET releasable_at = $2,
-                    expires_at = GREATEST(COALESCE(expires_at, $3::timestamptz), $3::timestamptz),
-                    updated_at = NOW()
+            `UPDATE mkt_vault_card SET releasable_at = $2, updated_at = NOW()
               WHERE buyer_id = $1 AND status = 'held'`,
-            [buyerId, at, vaultExpiryAt(at)]
+            [buyerId, at]
         )
         .catch(() => {});
 }
@@ -498,8 +557,9 @@ const SHIPPING = "shipping";
 export async function quoteVaultShipping({ buyerId, cardIds, toAddress }) {
     if (!vaultOpenFor(buyerId)) return { ok: false, error: "closed" };
 
-    const { ready, held } = await releasableCards(buyerId, cardIds || []);
-    if (!ready.length) return { ok: false, error: held.length ? "on_hold" : "nothing_selected", held };
+    const split = await releasableCards(buyerId, cardIds || []);
+    const ready = [...split.ready, ...split.held];
+    if (!ready.length) return { ok: false, error: "nothing_selected" };
 
     const declaredCents = ready.reduce((sum, c) => sum + money(c.current_value_cents), 0);
     const insured = declaredCents >= INSURE_OVER_CENTS;
@@ -523,7 +583,6 @@ export async function quoteVaultShipping({ buyerId, cardIds, toAddress }) {
         insured,
         insuranceCents,
         cardCount: ready.length,
-        heldBack: held.map((h) => ({ id: h.id, name: h.card_name, releasableAt: h.releasable_at })),
         rates: quote.rates.map((r) => ({
             ...r,
             // What the member will actually be charged, which is the only number worth showing them.
@@ -548,10 +607,12 @@ export async function createVaultOrder({
     const ids = (Array.isArray(cardIds) ? cardIds : []).filter(Boolean).slice(0, 50);
     if (!ids.length) return { ok: false, error: "nothing_selected" };
 
-    const { ready, held } = await releasableCards(buyerId, ids);
-    if (!ready.length) {
-        return { ok: false, error: held.length ? "on_hold" : "nothing_selected", held: held.map((h) => h.card_name) };
-    }
+    // ⚠️ A CARD STILL SETTLING CAN BE ORDERED, it just can't leave yet (settlingUntil). Ordering is how a member keeps
+    //    a card, and the 7-day clock does not wait for the credit.
+    const split = await releasableCards(buyerId, ids);
+    const ready = [...split.ready, ...split.held];
+    if (!ready.length) return { ok: false, error: "nothing_selected" };
+    const readyFrom = split.held.map((h) => new Date(h.releasable_at)).sort((a, b) => b - a)[0] || null;
 
     const costCents = fulfillment === SHIPPING ? money(shippingCents) + money(insuranceCents) : 0;
 
@@ -603,7 +664,7 @@ export async function createVaultOrder({
                  $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $11, $21, TRUE, 'completed', 'VAULT')
          RETURNING id, created_at`,
         [
-            `Vault ${fulfillment === PICKUP ? "pickup" : "shipment"} (${ready.length} card${ready.length === 1 ? "" : "s"})`,
+            `Vault ${fulfillment === PICKUP ? "pickup" : "shipment"} (${ready.length} card${ready.length === 1 ? "" : "s"})${readyFrom ? `, not before ${settleDay(readyFrom)}` : ""}`,
             ready.length,
             // ⚠️ subtotal is 0, so the taxable base is the SHIPPING alone (§7.4). Tax on the cards was taken
             //    at the open; charging it again here would tax one card twice.
@@ -659,7 +720,7 @@ export async function createVaultOrder({
         mode: fulfillment,
         cardCount: claimed.length,
         chargedCents: costCents,
-        heldBack: held.map((h) => h.card_name),
+        readyFrom,
     };
 }
 
@@ -695,16 +756,14 @@ export async function cancelVaultOrder({ buyerId, orderId, staff = false }) {
 
     const wasPrepared = order.fulfillment_status === "ready";
 
-    // ⚠️ A CANCELLED ORDER RESTARTS THE CLOCK, it does not resume the old one. The card has been out of
-    //    the race since it was ordered, and its stored deadline is whatever it was days ago — restoring it
-    //    to 'held' with that stamp still on it would put the card straight into the next sweep and sell it
-    //    out from under somebody who had just changed their mind about collecting it.
+    // The clock never stopped while this was on order, so the card comes back with the deadline it already had. Past it,
+    // it sells back below rather than waiting for the next hourly sweep; the vault screen says so before the tap.
     const returned = await db.query(
         `UPDATE mkt_vault_card
-         SET status = 'held', order_id = NULL, expires_at = $3, updated_at = NOW()
+         SET status = 'held', order_id = NULL, updated_at = NOW()
          WHERE buyer_id = $1 AND order_id = $2 AND status = 'on_order'
-         RETURNING id, card_name, mystery_card_id`,
-        [buyerId, orderId, vaultExpiryAt(await releasableAt(buyerId))]
+         RETURNING id, card_name, mystery_card_id, expires_at`,
+        [buyerId, orderId]
     );
     if (!returned.length) return { ok: false, error: "nothing_to_cancel" };
 
@@ -743,8 +802,16 @@ export async function cancelVaultOrder({ buyerId, orderId, staff = false }) {
         )
         .catch(() => {});
 
-    logger.info("vault.order.cancelled", { buyerId, orderId, cards: returned.length, wasPrepared });
-    return { ok: true, buyerId, returnedCount: returned.length, wasPrepared, chargedCents: money(order.total_cents) };
+    const expired = returned.filter((c) => c.expires_at && new Date(c.expires_at) <= new Date()).map((c) => c.id);
+    const sold = expired.length
+        ? await sellVaultCards({ buyerId, cardIds: expired, auto: true }).catch((error) => {
+            logger.error("vault.cancel.sell_failed", error, { buyerId, orderId }); // still held: the sweep gets it
+            return null;
+        })
+        : null;
+
+    logger.info("vault.order.cancelled", { buyerId, orderId, cards: returned.length, wasPrepared, sold: sold?.soldCount || 0 });
+    return { ok: true, buyerId, returnedCount: returned.length, soldCount: sold?.soldCount || 0, creditedCents: sold?.creditedCents || 0, wasPrepared, chargedCents: money(order.total_cents) };
 }
 
 /**

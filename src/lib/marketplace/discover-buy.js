@@ -125,7 +125,7 @@ export async function buyNowWithCredit({ buyerId, variationId, idempotencyKey = 
             [
                 buyerId, variationId, parsed.name || item.name, parsed.setCode,
                 parsed.number, parsed.condition, item.image_url || null, tier.key,
-                priceCents, releaseAt, vaultExpiryAt(releaseAt),
+                priceCents, releaseAt, vaultExpiryAt(),
             ]
         )
         .catch((error) => {

@@ -38,7 +38,7 @@ function shortDate(value) {
 // ── THE CLOCK ───────────────────────────────────────────────────────────────────────────────────────────────
 // Luke, 2026-11-12: "the timer should be apparant for users."
 //
-// A card sits in the vault for three days and then trades itself back. That is a thing the shop does to a
+// A card sits in the vault for 7 days and then trades itself back. That is a thing the shop does to a
 // member's card, so the deadline cannot be a sentence in a help page — it has to be on the card, counting,
 // wherever the card is shown. [[teach-by-showing-not-telling]]
 //
@@ -126,6 +126,7 @@ export default function VaultClient({ initial }) {
     // behind the screen it opens is separately admin-authenticated, so the worst a stolen screenshot
     // does is open a vault to somebody who already had the keys to every vault.
     const [qr, setQr] = useState(null);
+    const [armed, setArmed] = useState(null); // the order whose Cancel would sell its cards, after one tap
     const [qrBusy, setQrBusy] = useState(false);
     const [qrErr, setQrErr] = useState("");
 
@@ -244,11 +245,10 @@ export default function VaultClient({ initial }) {
                 setNotice(data.error || "Couldn't create that order.");
                 return;
             }
-            setNotice(
-                mode === "pickup"
-                    ? `${data.cardCount} card${data.cardCount === 1 ? "" : "s"} set aside for pickup. We'll have them ready.`
-                    : `${data.cardCount} card${data.cardCount === 1 ? "" : "s"} on the way.`
-            );
+            const n = `${data.cardCount} card${data.cardCount === 1 ? "" : "s"}`;
+            setNotice(data.readyFrom
+                ? `${n} set aside for you. Ready to ${mode === "pickup" ? "collect" : "ship"} from ${shortDate(data.readyFrom)}.`
+                : mode === "pickup" ? `${n} set aside for pickup. We'll have them ready.` : `${n} on the way.`);
             setOrdering(null);
             setQuote(null);
             await refresh();
@@ -275,8 +275,14 @@ export default function VaultClient({ initial }) {
         }
     }
 
-    async function cancelOrder(id) {
+    async function cancelOrder(o) {
         if (busy) return;
+        // Past its 7 days, cancelling sells the card. Say so, and make that a second tap.
+        if (o.sellsBackAt && new Date(o.sellsBackAt) <= new Date() && armed !== o.id) {
+            setArmed(o.id);
+            return;
+        }
+        const id = o.id;
         setBusy(true);
         try {
             const res = await fetch(`/api/marketplace/vault/order/${id}/cancel`, {
@@ -285,7 +291,9 @@ export default function VaultClient({ initial }) {
                 body: "{}",
             });
             const data = await res.json();
-            setNotice(res.ok
+            setNotice(res.ok && data.soldCount
+                ? `Order cancelled. ${data.soldCount} card${data.soldCount === 1 ? "" : "s"} sold back for ${usd(data.creditedCents)} in store credit.`
+                : res.ok
                 ? `${data.returnedCount} card${data.returnedCount === 1 ? "" : "s"} back in your vault.`
                 : data.error || "Couldn't cancel that.");
             await refresh();
@@ -421,12 +429,13 @@ export default function VaultClient({ initial }) {
                             counter pays. Shown only while something is actually on the clock.
 
                             It names the soonest deadline rather than the rule in the abstract. "Cards
-                            trade back after 3 days" is a policy; "the first one goes in 4h 12m" is a
+                            trade back after 7 days" is a policy; "the first one goes in 4h 12m" is a
                             thing you can act on. */}
                         {soonest ? (
                             <p className="vt-deadline">
                                 Cards trade back to us after <b>{VAULT_HOLD_DAYS} days</b> at{" "}
                                 {BUYBACK_PERCENT}% store credit &mdash; order one and it is yours for good.
+                                {" "}We email you before one goes.
                                 {" "}Next <Countdown expiresAt={soonest} now={now} className="vt-deadline-at" />.
                             </p>
                         ) : null}
@@ -466,7 +475,7 @@ export default function VaultClient({ initial }) {
                                             {card.valueCents !== card.pulledValueCents ? (
                                                 <span className="vt-tile-was">pulled at {usd(card.pulledValueCents)}</span>
                                             ) : null}
-                                            {/* ⚠️ ON THE CARD, NOT IN A FOOTNOTE. The three days end in this
+                                            {/* ⚠️ ON THE CARD, NOT IN A FOOTNOTE. The 7 days end in this
                                                 card trading itself back, so the clock belongs on the thing
                                                 it is going to happen to. */}
                                             <Countdown expiresAt={card.expiresAt} now={now} />
@@ -540,6 +549,7 @@ export default function VaultClient({ initial }) {
                                     <strong>{o.cardCount} card{o.cardCount === 1 ? "" : "s"}</strong>
                                     <span className="vt-order-sub">
                                         {o.mode === "pickup" ? "Store pickup" : "Shipping"} · {o.fulfillmentStatus.replace("_", " ")}
+                                        {o.settlingUntil ? ` · ready from ${shortDate(o.settlingUntil)}` : ""}
                                         {o.trackingNumber ? ` · ${o.carrier || ""} ${o.trackingNumber}` : ""}
                                     </span>
                                 </div>
@@ -549,10 +559,10 @@ export default function VaultClient({ initial }) {
                                         <button
                                             type="button"
                                             className="vt-cancel"
-                                            onClick={() => cancelOrder(o.id)}
+                                            onClick={() => cancelOrder(o)}
                                             disabled={busy}
                                         >
-                                            Cancel
+                                            {armed === o.id ? "Cancel and sell back?" : "Cancel"}
                                         </button>
                                     ) : null}
                                 </div>
@@ -575,7 +585,7 @@ export default function VaultClient({ initial }) {
                                         somebody does not remember selling reads as the shop taking it.
                                         The sweep stamps `auto` on the event for exactly this line. */}
                                     {h.action === "sold_back" && h.meta?.auto
-                                        ? `Traded back — ${VAULT_HOLD_DAYS} days were up`
+                                        ? "Traded back — its time was up"
                                         : ACTION_LABEL[h.action] || h.action}
                                     {h.meta?.card ? <em> — {h.meta.card}</em> : null}
                                 </span>
@@ -618,8 +628,8 @@ export default function VaultClient({ initial }) {
                     ) : null}
                     {!detail.releasable ? (
                         <p className="vt-hold">
-                            Ready to ship or collect from {shortDate(detail.releasableAt)} — new store credit
-                            settles first.
+                            You can order it now. It can ship or be collected from{" "}
+                            {shortDate(detail.releasableAt)}, once your new store credit settles.
                         </p>
                     ) : null}
                     <div className="vt-sheet-actions">
@@ -648,8 +658,9 @@ export default function VaultClient({ initial }) {
                             <p className="vt-sheet-sub">{usd(selectedMarket)} of cards</p>
                             {selectedCards.some((c) => !c.releasable) ? (
                                 <p className="vt-hold">
-                                    Some of these aren&apos;t ready to leave yet — new store credit settles
-                                    first. They&apos;ll stay in your vault and the rest can go now.
+                                    Your new store credit is still settling. Order now to keep these; the
+                                    whole order will be ready from{" "}
+                                    {shortDate(selectedCards.map((c) => c.releasable ? "" : c.releasableAt).sort().at(-1))}.
                                 </p>
                             ) : null}
                             <div className="vt-sheet-actions">

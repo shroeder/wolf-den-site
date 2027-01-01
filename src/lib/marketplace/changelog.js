@@ -14,6 +14,14 @@ import { BAGS_PUBLIC } from "@/lib/marketplace/bags-gate.js";
 
 export const CHANGELOG = [
     {
+        key: "vault-seven-days",
+        date: "2027-01-01",
+        tag: "improved",
+        title: "Your vault cards now wait 7 days",
+        blurb: "Cards you keep now stay in your Card Vault for 7 days instead of 3. After that, they sell back to us automatically for store credit. Want to keep one? Order it before the 7 days are up, for free pickup at the shop or to have it shipped. You can now order a card right away, even if the store credit you used is new. It'll just be ready a few days later. We'll email you about 2 days before a card sells back, and your vault counts down the time on every card.",
+        href: "/marketplace/vault",
+    },
+    {
         key: "town-commissions",
         date: "2026-12-03",
         tag: "new",

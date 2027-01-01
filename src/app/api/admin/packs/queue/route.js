@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { addCredit } from "@/lib/marketplace/store-credit.js";
 import { closePullTask, getPullQueue } from "@/lib/marketplace/pack-telemetry.js";
-import { collectVaultCards } from "@/lib/marketplace/vault.js";
+import { collectVaultCards, settlingMessage, settlingUntil } from "@/lib/marketplace/vault.js";
 import { db } from "@/lib/db";
 import { withRequestLogging } from "@/lib/server-logger";
 
@@ -46,6 +46,13 @@ export async function POST(request) {
             const taskId = String(body?.taskId || "");
             const notFound = Boolean(body?.notFound);
             const by = String(body?.by || "staff").slice(0, 60);
+
+            // Done means handed over, and a card ordered while its credit is still clearing can't be yet.
+            if (!notFound) {
+                const task = await db.queryOne(`SELECT pack_open_id, kind FROM mkt_pack_pull_task WHERE id = $1`, [taskId]);
+                const until = task && ["pull", "find"].includes(task.kind) ? await settlingUntil({ packOpenId: task.pack_open_id }) : null;
+                if (until) return noStore({ error: settlingMessage(until) }, { status: 409 });
+            }
 
             const closed = await closePullTask({ taskId, by, notFound, note: body?.note || null });
             if (!closed) return noStore({ error: "That task is already closed." }, { status: 409 });

@@ -1087,7 +1087,7 @@ export default function PackOpenClient({ initial, hideLaunch = false, openSignal
                                 shipped &mdash; both live in your <a href="/marketplace/vault">Card Vault</a>.
                             </p>
                             {/* ── ⚠️ THE DEADLINE BELONGS AT THE DECISION, NOT ONLY AT THE VAULT ──────
-                                "Keep it" is the moment a three-day clock starts, so this is the last
+                                "Keep it" is the moment the 7-day clock starts, so this is the last
                                 honest place to say so. A member who learns about it later — from a
                                 countdown on a card they already chose to keep, or worse from a credit
                                 they did not ask for — was told after the fact about a term of the deal
@@ -1096,7 +1096,7 @@ export default function PackOpenClient({ initial, hideLaunch = false, openSignal
                             <p className="pk-done-sub">
                                 Order it within <b>{VAULT_HOLD_DAYS} days</b> and it is yours for good.
                                 Leave it longer and it trades back to us at {BUYBACK_PERCENT}% store credit
-                                &mdash; the vault counts the days down for you.
+                                &mdash; the vault counts the days down, and we email you first.
                             </p>
                             <PackAgain canOpen={canOpen} shortfallCents={shortfall} priceCents={priceCents} onAgain={openAgain} priceTrusted={priceTrusted} />
                         </div>

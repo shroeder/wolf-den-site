@@ -909,9 +909,7 @@ export async function choosePackOutcome({ buyerId, openId, choice }) {
     }
 
     const parsed = parsePackCardName(card?.card_name || "");
-    // ⚠️ THE DEADLINE IS STAMPED AT THE MOMENT THE CARD IS VAULTED, from the same release stamp — see
-    // vaultExpiryAt. A card whose credit has not settled gets its three days from the day it becomes
-    // orderable, never from today, or the clock would run out on a card the member cannot claim.
+    // The deadline is stamped the moment the card is vaulted and never moves later. See vaultExpiryAt.
     const releaseAt = await releasableAt(buyerId);
     const vault = await db.queryOne(
         `INSERT INTO mkt_vault_card
@@ -924,7 +922,7 @@ export async function choosePackOutcome({ buyerId, openId, choice }) {
             buyerId, open.id, card?.id, card?.square_variation_id || null, parsed.name,
             parsed.setCode, parsed.number, parsed.condition || card?.condition || null,
             card?.image_url || null, open.tier, valueCents, releaseAt,
-            vaultExpiryAt(releaseAt),
+            vaultExpiryAt(),
         ]
     );
     await db

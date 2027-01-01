@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdminAccess } from "@/lib/admin/admin-auth";
 import { db } from "@/lib/db";
-import { collectVaultCards } from "@/lib/marketplace/vault.js";
+import { collectVaultCards, settlingMessage, settlingUntil } from "@/lib/marketplace/vault.js";
 import { withRequestLogging } from "@/lib/server-logger";
 
 export const runtime = "nodejs";
@@ -70,6 +70,8 @@ export async function POST(request, { params }) {
             if (!body?.all && !cardIds?.length) {
                 return NextResponse.json({ error: "Nothing selected." }, { status: 400 });
             }
+            const until = await settlingUntil({ buyerId, cardIds: body?.all ? null : cardIds });
+            if (until) return NextResponse.json({ error: settlingMessage(until) }, { status: 400 });
             const handed = await collectVaultCards({
                 buyerId,
                 cardIds: body?.all ? null : cardIds,

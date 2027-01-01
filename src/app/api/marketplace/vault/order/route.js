@@ -15,7 +15,6 @@ const noStore = (body, init = {}) =>
 const MESSAGES = {
     closed: "The vault isn't available yet.",
     nothing_selected: "Pick at least one card.",
-    on_hold: "Those cards aren't ready to leave yet — new store credit settles first.",
     shipping_unavailable: "Shipping isn't available right now. Store pickup still works.",
     no_rates: "We couldn't get a shipping price for that address.",
     insufficient_credit: "Not enough store credit to cover shipping.",
